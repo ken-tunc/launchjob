@@ -67,6 +67,7 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Setenv("LAUNCHJOB_HOME", t.TempDir())
 	t.Setenv(agentRunEnv, "")
+	t.Setenv(jobEnvName, "")
 	store, err := openStore()
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +214,43 @@ func TestTimeoutKillsTheWholeGroup(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Errorf("child %d is still running", pid)
+}
+
+func TestStoppedChildrenGetTimeToCleanUp(t *testing.T) {
+	h := newHarness(t)
+	cleaned := filepath.Join(t.TempDir(), "cleaned")
+	child := script(t, "child", `trap 'sleep 0.3; echo ok > `+cleaned+`; exit' TERM; sleep 60 & wait`)
+	h.must("add", "j", "--every", "1h", "--timeout", "1s", "--", "sh", "-c", child+"; true")
+	if _, err := h.do("run", "j"); err == nil {
+		t.Error("run succeeded")
+	}
+	if _, err := os.Stat(cleaned); err != nil {
+		t.Errorf("the child was killed before it could clean up: %v", err)
+	}
+}
+
+func TestOneShotSurvivesFailedNotification(t *testing.T) {
+	h := newHarness(t)
+	h.runner.notify = func(string, string) error { return errors.New("no notifications") }
+	h.must("add", "once", "--at", "+2h", "--notify", "always", "--", "true")
+	job, err := h.app.store.loadJob("once")
+	if err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Minute) // it came due during the manual run
+	job.Schedule.At = &past
+	if err := h.app.store.saveJob(job); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(h.app.store.requestFile("once"), []byte("manual")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.runner.Exec("once"); err == nil {
+		t.Error("the notification error was lost")
+	}
+	if runs, _ := h.app.store.runs("once", 0); len(runs) != 2 || runs[0].Trigger != triggerSchedule || h.launchd.Loaded("once") {
+		t.Errorf("runs %d, loaded %v", len(runs), h.launchd.Loaded("once"))
+	}
 }
 
 func TestSignalMarksRunInterrupted(t *testing.T) {
@@ -365,6 +403,79 @@ func TestClaudeErrorWithExitZeroFails(t *testing.T) {
 	}
 }
 
+func TestClaudeVerboseOutput(t *testing.T) {
+	h := newHarness(t)
+	fakeClaude(t, `echo '[{"type":"system","subtype":"init"},{"type":"result","subtype":"success","result":"final","session_id":"s-1"},{"type":"system","subtype":"late"}]'`)
+	h.must("add", "a", "--every", "1h", "--claude", "hi")
+	h.must("run", "a")
+	if out := h.must("result", "a"); !strings.HasPrefix(out, "final\n") {
+		t.Errorf("result: %s", out)
+	}
+}
+
+func TestEnvValuesAreHidden(t *testing.T) {
+	h := newHarness(t)
+	out := h.must("add", "j", "--every", "1h", "--json", "--env", "TOKEN=secret", "--", "sh", "-c", `echo "$TOKEN"`)
+	out += h.must("list", "--json") + h.must("status", "j", "--json")
+	if strings.Contains(out, "secret") || strings.Count(out, `"TOKEN": "***"`) != 3 {
+		t.Errorf("env: %s", out)
+	}
+	if out := h.must("run", "j"); !strings.Contains(out, "secret") {
+		t.Errorf("the job did not get the value: %s", out)
+	}
+}
+
+func TestRunWaitsForPreviousRunner(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "true")
+	id, lock, err := h.app.store.createRun("j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.app.store.saveRun("j", &Run{ID: id, Status: statusSucceeded, StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	const notifying = 300 * time.Millisecond
+	start := time.Now()
+	time.AfterFunc(notifying, func() { lock.Close() })
+	h.must("run", "j")
+	if r := h.latest("j"); r.ID == id || r.StartedAt.Sub(start) < notifying {
+		t.Errorf("started while the previous runner was alive: %+v", r)
+	}
+}
+
+func TestPauseStopsRunningOneShot(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "once", "--at", "+2h", "--", "true")
+	job, err := h.app.store.loadJob("once")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.State = stateCompleted // as the runner records before it starts the command
+	if err := h.app.store.saveJob(job); err != nil {
+		t.Fatal(err)
+	}
+	h.must("pause", "once")
+	if h.launchd.Loaded("once") {
+		t.Error("still loaded")
+	}
+	if _, err := h.do("pause", "once"); err == nil {
+		t.Error("finished one-shot job was paused")
+	}
+}
+
+func TestAddDropsLeftoverRunRequest(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "true")
+	if err := writeFile(h.app.store.requestFile("j"), []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	h.must("add", "j", "--at", "+2h", "--", "true")
+	if err := h.runner.Exec("j"); err != nil || h.latest("j") != nil { // RunAtLoad
+		t.Errorf("one-shot job ran early: %v", err)
+	}
+}
+
 func TestClaudeArgsForAllowedTools(t *testing.T) {
 	c := ClaudeOptions{Prompt: "p", MaxTurns: 5, AllowTools: splitTools("Read, Bash(git commit *),Bash(a,b),mcp__x__y")}
 	args := c.args("id")
@@ -390,6 +501,22 @@ func TestScheduledAgentCannotChangeJobs(t *testing.T) {
 		}
 	}
 	h.must("list")
+}
+
+func TestJobCannotChangeItself(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "true")
+	h.must("add", "other", "--every", "1h", "--", "true")
+	t.Setenv(jobEnvName, "j")
+	for _, args := range [][]string{{"add", "j", "--every", "2h", "--", "true"}, {"pause", "j"}, {"rm", "j"}} {
+		if _, err := h.do(args...); err == nil || !strings.Contains(err.Error(), "itself") {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+	if !h.launchd.Loaded("j") {
+		t.Error("the job was unloaded")
+	}
+	h.must("rm", "other")
 }
 
 func TestAddRejects(t *testing.T) {

@@ -46,6 +46,8 @@ func TestE2E(t *testing.T) {
 	add("e2e-script", "--cron", "0 9 * * 1-5", "--cwd", dir, "--env", "WHO=world", "--notify", "always",
 		"--", "sh", "-c", `echo "hi $WHO from $USER"; echo "$PATH"`)
 	expect(0, "hi world from "+os.Getenv("USER"), "run", "e2e-script")
+	// The previous runner may still be sending its notification.
+	expect(0, "hi world", "run", "e2e-script")
 	expect(0, os.Getenv("PATH"), "logs", "e2e-script")
 	expect(0, `"loaded": true`, "list", "--json")
 	if log, err := os.ReadFile(filepath.Join(dir, "home", "jobs", "e2e-script", "runner.log")); err != nil || len(log) > 0 {

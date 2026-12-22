@@ -43,16 +43,16 @@ Give exactly one schedule:
   - If both day fields are given, the job runs when either matches, as in other crons. A full range such as `1-31` counts as given, so `0 0 1-31 * 1` runs every day; only a field starting with `*` leaves the choice to the other one
   - Day-of-week steps need `*` or a range: write `5-7/2` (Friday and Sunday), because crons disagree on whether `5/2` includes Sunday
 - `--every 30m`: a fixed interval of at least one minute
-- `--at "15:04"`: once. `"+30m"` and `"2026-01-31 15:04"` also work. The job is unloaded after it runs, and its history stays until you `rm` it
+- `--at "15:04"`: once. `"+30m"` and `"2026-01-31 15:04"` also work. It means that wall clock time wherever the Mac is, like `--cron`. The job is unloaded after it runs, and its history stays until you `rm` it
 
 ## Behavior
 
 - **Environment:** `add` saves the current `PATH`, locale and working directory, and resolves the command to an absolute path. For shell syntax, use `-- /bin/zsh -c '...'`.
 - **Timeout:** one hour by default. The job is stopped along with its child processes.
 - **Notifications:** ordinary jobs send a macOS notification when they fail, and `--claude` jobs send one every time. Change this with `--notify`.
-- **Sleep and power-off:** `--cron` times missed during sleep run once on wake, and times missed while powered off or logged out are skipped. `--every` skips intervals that pass during sleep. A missed `--at` runs at the next wake or login.
-- **Changing a running job:** `add`, `pause` and `rm` stop the current run.
-- **Storage:** the last 50 runs of each job are kept in `~/.launchjob`. Prompts and `--env` values are stored in plain text, readable only by you.
+- **Sleep and power-off:** `--cron` times missed during sleep run once on wake, and times missed while powered off or logged out are skipped. `--every` skips intervals that pass during sleep and starts counting again at every login, so use `--cron` for intervals of a day or more. A missed `--at` runs at the next wake or login.
+- **Changing a running job:** `add`, `pause` and `rm` stop the current run. A job cannot use them on itself.
+- **Storage:** the last 50 runs of each job are kept in `~/.launchjob`. Prompts and `--env` values are stored in plain text, readable only by you. `--json` output shows `--env` values as `***`.
 
 ## `--claude` jobs
 

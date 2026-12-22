@@ -153,6 +153,12 @@ func (s *Store) createRun(name string) (id string, lock *os.File, err error) {
 	return id, lock, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
 }
 
+// runnerAlive reports whether the runner of a run still exists. It outlives the
+// run itself for as long as the notification takes.
+func (s *Store) runnerAlive(name, id string) bool {
+	return locked(filepath.Join(s.runDir(name, id), "lock"))
+}
+
 func (s *Store) saveRun(name string, r *Run) error {
 	return writeJSON(filepath.Join(s.runDir(name, r.ID), "run.json"), r)
 }
@@ -170,7 +176,7 @@ func (s *Store) loadRun(name, id string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.Status == statusRunning && !locked(filepath.Join(s.runDir(name, id), "lock")) {
+	if r.Status == statusRunning && !s.runnerAlive(name, id) {
 		// The runner may have finished between the read and the lock check.
 		if err := readJSON(file, &r); err != nil {
 			return nil, err
@@ -280,6 +286,9 @@ func writeFile(path string, b []byte) error {
 	}
 	defer os.Remove(f.Name())
 	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync() // so that a power loss cannot leave an empty file behind
+	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}

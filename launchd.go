@@ -70,7 +70,7 @@ func (l *launchctl) Load(name string, plist []byte) error {
 	}
 	// Bootstrapping a label that was ever disabled fails, so enable it first.
 	if err := l.run("enable", l.target(name)); err != nil {
-		return err
+		return errors.Join(err, l.removePlist(name))
 	}
 	// Right after a bootout, bootstrap can fail briefly with error 5.
 	var err error
@@ -154,7 +154,7 @@ func buildPlist(j *Job, executable, root, logFile string) ([]byte, error) {
 		}
 		entries = c.calendarEntries()
 	case s.At != nil:
-		at := s.At.Local()
+		at := s.atLocal()
 		entries = [][]calendarKey{{{"Month", int(at.Month())}, {"Day", at.Day()}, {"Hour", at.Hour()}, {"Minute", at.Minute()}}}
 		// Catches up at login if the Mac was off at the scheduled time. The
 		// runner exits at once when the job is not due yet.

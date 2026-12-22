@@ -38,7 +38,7 @@ A `--claude` job runs unattended:
 
 1. Look at `status`, `error` and `exit_code` under `last_run` in `launchjob status <name> --json`. If `claude.denied_tools` is present, the job lacks permissions.
 2. Read the output with `launchjob logs <name>`. Use `--run <ID>` for an earlier run.
-3. Fix the job, `add` it again and check it with `run`.
+3. Fix the job, `add` it again and check it with `run`. `--json` shows the values of `--env` variables as `***`; ask the user for them if you need to pass them again.
 
 - `timed_out`: raise `--timeout` or make the job lighter. If there was no output, macOS may have been waiting for permission to access a folder such as Documents. Do not change any settings; ask the user to watch for a dialog while you `run` it again.
 - `interrupted`: the job was stopped midway because it was changed, the user logged out or the Mac lost power.
@@ -46,7 +46,7 @@ A `--claude` job runs unattended:
 
 ## When a job did not run on time
 
-`--cron` times that pass while the Mac is off or logged out are skipped. Times that pass during sleep run once on wake. Mention this when adding a job whose timing matters.
+`--cron` times that pass while the Mac is off or logged out are skipped. Times that pass during sleep run once on wake. `--every` starts counting again at every login, so use `--cron` for anything daily or less frequent. Mention this when adding a job whose timing matters.
 
 ## Stop or delete
 
