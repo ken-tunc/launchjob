@@ -323,6 +323,43 @@ func TestFailedReplacementRestoresPreviousJob(t *testing.T) {
 	}
 }
 
+// racingLaunchd lets the runner start just before the first unload.
+type racingLaunchd struct {
+	*fakeLaunchd
+	before func()
+}
+
+func (r *racingLaunchd) Unload(name string) error {
+	if f := r.before; f != nil {
+		r.before = nil
+		f()
+	}
+	return r.fakeLaunchd.Unload(name)
+}
+
+func TestFailedReplacementDoesNotReviveCompletedJob(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "once", "--at", "+2h", "--", "true")
+	job, _ := h.app.store.loadJob("once")
+	past := time.Now().Add(-time.Hour)
+	job.Schedule.At = &past
+	if err := h.app.store.saveJob(job); err != nil {
+		t.Fatal(err)
+	}
+	h.launchd.loadErr = errors.New("refused")
+	h.app.launchd = &racingLaunchd{h.launchd, func() {
+		if err := h.runner.Exec("once"); err != nil {
+			t.Error(err)
+		}
+	}}
+	if _, err := h.do("add", "once", "--at", "+3h", "--", "true"); err == nil {
+		t.Fatal("add succeeded")
+	}
+	if job, _ := h.app.store.loadJob("once"); job.State != stateCompleted || h.launchd.Loaded("once") {
+		t.Errorf("state %s, loaded %v", job.State, h.launchd.Loaded("once"))
+	}
+}
+
 func TestClaudeJob(t *testing.T) {
 	h := newHarness(t)
 	args := filepath.Join(t.TempDir(), "args")

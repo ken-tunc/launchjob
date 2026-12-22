@@ -354,6 +354,12 @@ func resolveCommand(name, cwd string) (string, error) {
 // register stores the job and loads it. If launchd refuses a replacement, the
 // previous job is put back.
 func (a *App) register(job *Job) error {
+	// Unload first: an old runner must not write to the new job's files.
+	if err := a.launchd.Unload(job.Name); err != nil {
+		return err
+	}
+	// Read the previous job only now. A one-shot job may have completed while it
+	// was unloading, and putting back an older copy would run it twice.
 	previous, _ := a.store.loadJob(job.Name)
 	if err := a.activate(job); err != nil {
 		if previous == nil {
@@ -367,13 +373,10 @@ func (a *App) register(job *Job) error {
 	return a.show(job)
 }
 
+// activate saves and loads a job that is not loaded.
 func (a *App) activate(job *Job) error {
 	plist, err := buildPlist(job, a.executable, a.store.root, a.store.runnerLog(job.Name))
 	if err != nil {
-		return err
-	}
-	// Unload first: an old runner must not write to the new job's files.
-	if err := a.launchd.Unload(job.Name); err != nil {
 		return err
 	}
 	if err := a.store.saveJob(job); err != nil {
