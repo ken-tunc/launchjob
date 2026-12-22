@@ -1,53 +1,53 @@
 ---
 name: launchjob
-description: macOSでコマンドやClaude Codeのプロンプトを定期実行・予約実行する。「毎朝〜して」「30分ごとに」「明日9時に一度だけ」などの依頼や、登録済みジョブの確認、停止、失敗調査に使う。Schedule recurring or one-time jobs on this Mac (cron, launchd, launchctl).
+description: Schedule commands or Claude Code prompts on this Mac, recurring or one-time, and check, stop or debug jobs that are already scheduled. Use for requests such as "every morning, do X", "every 30 minutes" or "once, tomorrow at 9", and for anything involving cron, launchd or launchctl.
 ---
 
 # launchjob
 
-plistや `launchctl`、`crontab` を直接触らず、`launchjob` を使う。全オプションは `launchjob help` で見られる。結果を読み取るときは `--json` を付ける。
+Use `launchjob` instead of editing plists or calling `launchctl` or `crontab` directly. `launchjob help` lists every option. Add `--json` when you need to parse the output.
 
-## 登録する
+## Add a job
 
-1. `launchjob list --json` で、似たジョブがないか確かめる。`add` は同じ名前のジョブを置き換える。
-2. 登録する。予定は `--cron`、`--every`、`--at` のどれか1つ。
+1. Run `launchjob list --json` to see whether a similar job exists. `add` replaces a job with the same name.
+2. Add it with exactly one of `--cron`, `--every` and `--at`.
 
    ```sh
    launchjob add backup --cron "0 3 * * *" --cwd ~/src/app -- ./backup.sh
    launchjob add cleanup --at "+30m" -- /bin/zsh -c 'rm -rf ~/tmp/build && echo done'
-   launchjob add morning-review --cron "0 9 * * 1-5" --cwd ~/src/app --claude "昨日のコミットをレビューし、問題を重要な順に挙げて"
+   launchjob add morning-review --cron "0 9 * * 1-5" --cwd ~/src/app --claude "Review yesterday's commits and list problems, most important first"
    ```
 
-3. `launchjob run <名前>` で動作を確かめる。launchdの環境は普段のシェルと違うので、手元で動いたコマンドでも省略しない。ただし本当に実行されるので、送信や削除など取り消せない処理を含むなら、先にユーザーに確認する。
-4. ユーザーに、名前、次回の予定、確認の結果を伝える。
+3. Check it with `launchjob run <name>`. launchd's environment differs from a normal shell, so do this even if the command works by hand. It really runs the job, so ask the user first if the job does something irreversible, such as sending or deleting.
+4. Tell the user the job's name, its next run and the result of the check.
 
-`run` は終了まで待ち、ジョブの終了コードを返す。長くかかるなら `--no-wait` で始めて `status` で見る。待っている `run` を中断しても、ジョブは続く。
+`run` waits for the job to finish and returns its exit code. For a long job, start it with `--no-wait` and follow it with `status`. The job continues even if a waiting `run` is interrupted.
 
-## コマンドかプロンプトか
+## Command or prompt
 
-毎回同じ手順で済むなら普通のコマンドにする。判断や要約が必要なときだけ `--claude` を使う。
+Use an ordinary command when the steps are the same every time. Use `--claude` only when the job needs judgment or a summary.
 
-`--claude` のジョブは無人で動く。
+A `--claude` job runs unattended:
 
-- プロンプトだけで完結させる。この会話の内容は引き継がれず、質問もできない。
-- 既定は読み取り専用。書き込みやコマンドが要るなら `--allow-tools "Read,Edit,Bash(npm test)"` のように必要な分だけ許可し、何を許可したかユーザーに伝える。指定すると既定の一覧は置き換わるので、`Read` なども含める。
-- ユーザーの設定ファイルの許可ルールとフックは使われない。
-- 重い作業なら `--timeout`、`--max-turns`、`--max-budget-usd` を調整する。
+- Make the prompt self-contained. The job does not see this conversation and cannot ask questions. Write it in the language the user wants the answer in.
+- It is read-only by default. If it needs to write or run commands, allow only what it needs, such as `--allow-tools "Read,Edit,Bash(npm test)"`, and tell the user what you allowed. The list replaces the default, so include `Read` and the like.
+- Allow rules and hooks from the user's settings files are not used.
+- For heavy work, adjust `--timeout`, `--max-turns` and `--max-budget-usd`.
 
-## 失敗を調べる
+## Investigate a failure
 
-1. `launchjob status <名前> --json` の `last_run` で、`status`、`error`、`exit_code` を見る。`claude.denied_tools` があれば、許可が足りない。
-2. `launchjob logs <名前>` で出力を見る。過去の回は `--run <ID>` で指定する。
-3. 直したら `add` で登録し直し、`run` で確かめる。
+1. Look at `status`, `error` and `exit_code` under `last_run` in `launchjob status <name> --json`. If `claude.denied_tools` is present, the job lacks permissions.
+2. Read the output with `launchjob logs <name>`. Use `--run <ID>` for an earlier run.
+3. Fix the job, `add` it again and check it with `run`.
 
-- `timed_out`: `--timeout` を延ばすか、処理を軽くする。出力が空なら、macOSが書類フォルダなどへのアクセス許可を待っていた可能性がある。設定は変えず、`run` をやり直す間にダイアログが出ないか、ユーザーに見てもらう。
-- `interrupted`: ジョブの変更、ログアウト、電源断などで途中で止まった。
-- コマンドが見つからない: 登録時に見えていたPATHで動く。PATHの通ったシェルから `add` し直す。
+- `timed_out`: raise `--timeout` or make the job lighter. If there was no output, macOS may have been waiting for permission to access a folder such as Documents. Do not change any settings; ask the user to watch for a dialog while you `run` it again.
+- `interrupted`: the job was stopped midway because it was changed, the user logged out or the Mac lost power.
+- Command not found: jobs use the PATH from when they were added. Add the job again from a shell that can find the command.
 
-## 予定どおりに動かなかったとき
+## When a job did not run on time
 
-電源オフやログアウト中に過ぎた `--cron` は実行されない。スリープ中の分は、復帰後に1回だけ実行される。この制約は、時刻が大事なジョブの登録時にも伝える。
+`--cron` times that pass while the Mac is off or logged out are skipped. Times that pass during sleep run once on wake. Mention this when adding a job whose timing matters.
 
-## 停止と削除
+## Stop or delete
 
-`pause` と `resume` で止めたり再開したりできる。`rm` は履歴も消すので、ユーザーが削除を求めたときだけ使う。`add`、`pause`、`rm` は、実行中のジョブを止める。
+Use `pause` and `resume` to stop and restart a job. `rm` also deletes the history, so use it only when the user asks to delete the job. `add`, `pause` and `rm` stop a run in progress.
