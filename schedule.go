@@ -23,12 +23,26 @@ type Schedule struct {
 	At           *time.Time `json:"at,omitempty"`
 }
 
+// atLocal reads At as a wall clock time in the current time zone, which is how
+// launchd reads the calendar entry. This keeps the two in step when the Mac
+// moves to another time zone.
+func (s Schedule) atLocal() time.Time {
+	const wallClock = "2006-01-02 15:04:05"
+	// When clocks go back, an hour repeats and time.Date would pick the first
+	// one, so keep the exact time while the time zone has not changed.
+	if t := s.At.Local(); t.Format(wallClock) == s.At.Format(wallClock) {
+		return t
+	}
+	y, m, d := s.At.Date()
+	return time.Date(y, m, d, s.At.Hour(), s.At.Minute(), s.At.Second(), 0, time.Local)
+}
+
 func (s Schedule) String() string {
 	switch {
 	case s.Cron != "":
 		return "cron " + s.Cron
 	case s.At != nil:
-		return "at " + s.At.Local().Format("2006-01-02 15:04")
+		return "at " + s.atLocal().Format("2006-01-02 15:04")
 	default:
 		return "every " + (time.Duration(s.EverySeconds) * time.Second).String()
 	}
@@ -47,14 +61,16 @@ func (s Schedule) Next(now time.Time) *time.Time {
 		if t, ok := c.next(now); ok {
 			return &t
 		}
-	case s.At != nil && s.At.After(now):
-		return s.At
+	case s.At != nil:
+		if t := s.atLocal(); t.After(now) {
+			return &t
+		}
 	}
 	return nil
 }
 
 func (s Schedule) due(now time.Time) bool {
-	return s.At != nil && !now.Before(s.At.Add(-atTolerance))
+	return s.At != nil && !now.Before(s.atLocal().Add(-atTolerance))
 }
 
 type cronField struct {

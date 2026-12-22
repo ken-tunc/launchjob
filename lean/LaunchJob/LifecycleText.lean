@@ -13,7 +13,7 @@ def Sim.event (m : Sim) (e : Event) : Option Sim := do
   let s ← step m.s e
   if s.disk.isNone then return { s }
   let began := match e, s.runner with
-    | .decide, .running _ | .begin, .running _ => 1
+    | .decide, .running _ | .begin _, .running _ => 1
     | _, _ => 0
   let manual := match e, s.runner with
     | .take, .manual _ => 1
@@ -21,7 +21,7 @@ def Sim.event (m : Sim) (e : Event) : Option Sim := do
   return { s, scheduled := m.scheduled + began, manual := m.manual + manual }
 
 /-- How a runner ends: `ok`, `interrupt` (SIGTERM), `crash` (killed after the command
-finished), `norun` (killed before the command started) or `stuck` (the bootout fails). -/
+finished), `norun` (no run can be recorded) or `stuck` (the bootout fails). -/
 def Sim.runner (m : Sim) (how : String) : Nat → Sim
   | 0 => m
   | n + 1 =>
@@ -30,7 +30,7 @@ def Sim.runner (m : Sim) (how : String) : Nat → Sim
       | .read _ => some .take
       | .manual _ => some (if how == "crash" then .kill else .manualDone (how == "interrupt"))
       | .decide j => some (if how == "norun" && j.status = .active && !j.reg.oneShot then .kill else .decide)
-      | .recorded _ => some (if how == "norun" then .kill else .begin)
+      | .recorded _ => some (.begin (how != "norun"))
       | .running _ => some (if how == "crash" then .kill else .finish (how == "interrupt"))
       | .retiring => some (.retire (how != "stuck"))
     match e.bind m.event with
@@ -72,15 +72,21 @@ def Sim.line (m : Sim) (words : List String) : Option (Sim × Bool) :=
       let m ← (← m.event (.cli true)).event (.cli true)
       if m.s.cli = .idle then return (m, m.s.disk.any (·.status = .active))
       return (m.finishCli how 10, how == "ok")
-  | ["pause", race] => some (command .pause "ok" race)
+  | ["pause", race] => match m.event .pause with
+    | none => some (m, false)
+    | some after =>
+      let after := if race == "-" then after else after.tick race
+      if m.s.disk.any (·.status = .completed) && !after.s.loaded then
+        (after.event .cliKill).map (·, false)
+      else some (after.finishCli "ok" 10, true)
   | ["rm", race] => some (command .remove "ok" race)
   | ["run", how] =>
     if m.s.loaded && m.s.disk.any (·.status = .active) then
       (m.event .run).map fun m => (m.tick how, how == "ok")
     else some (m, false)
   | ["tick", how] => some (m.tick how, true)
-  | ["elapse"] => match m.s.disk with
-    | some j => (m.event (.elapse j.reg)).map (·, true)
+  | ["time", when_] => match m.s.disk with
+    | some j => (m.event (.setDue j.reg (when_ == "due"))).map (·, true)
     | none => some (m, true)
   | ["reboot"] => (m.event .reboot).map (·, true)
   | _ => none

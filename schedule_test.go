@@ -100,6 +100,42 @@ func TestCalendarEntries(t *testing.T) {
 	}
 }
 
+func TestAtFollowsTheTimeZone(t *testing.T) {
+	old := time.Local
+	defer func() { time.Local = old }()
+	time.Local = time.FixedZone("Tokyo", 9*3600)
+	at := time.Date(2027, 1, 10, 15, 0, 0, 0, time.FixedZone("New York", -5*3600))
+	s := Schedule{At: &at}
+	fires := time.Date(2027, 1, 10, 15, 0, 0, 0, time.Local) // when launchd starts it
+	if !s.due(fires) || s.due(fires.Add(-time.Minute)) {
+		t.Error("the job is not due at 15:00 local time")
+	}
+	if next := s.Next(fires.Add(-time.Hour)); next == nil || !next.Equal(fires) {
+		t.Errorf("next: %v", next)
+	}
+}
+
+func TestAtInTheRepeatedHour(t *testing.T) {
+	old := time.Local
+	defer func() { time.Local = old }()
+	var err error
+	if time.Local, err = time.LoadLocation("America/New_York"); err != nil {
+		t.Skip(err)
+	}
+	now := time.Date(2026, 11, 1, 6, 10, 0, 0, time.UTC).Local() // the second 01:10 that night
+	at, err := parseAt("+20m", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Schedule{At: &at}
+	if s.due(now) || !s.due(now.Add(20*time.Minute)) {
+		t.Error("the job is not due 20 minutes later")
+	}
+	if next := s.Next(now); next == nil || !next.Equal(now.Add(20*time.Minute)) {
+		t.Errorf("next: %v", next)
+	}
+}
+
 func TestParseAt(t *testing.T) {
 	now := time.Date(2026, 12, 22, 9, 0, 30, 0, time.Local)
 	for in, want := range map[string]string{

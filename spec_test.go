@@ -289,10 +289,13 @@ func (s *lifecycleSim) do(line string) error {
 		return cli("run", "j")
 	case "tick":
 		return s.tick(w[1])
-	case "elapse":
+	case "time":
 		if j, err := s.app.store.loadJob("j"); err == nil && j.Schedule.At != nil {
-			past := time.Now().Add(-time.Minute)
-			j.Schedule.At = &past
+			at := time.Now().Add(-time.Minute)
+			if w[1] == "early" { // such as after a time zone change
+				at = time.Now().Add(2 * time.Hour)
+			}
+			j.Schedule.At = &at
 			s.must(s.app.store.saveJob(j))
 		}
 	case "reboot":
@@ -336,7 +339,7 @@ func randomLifecycleLine() string {
 	case 8:
 		return "run " + pick("ok", "ok", "interrupt")
 	case 9, 10:
-		return "elapse"
+		return "time " + pick("due", "due", "due", "early")
 	case 11:
 		return "reboot"
 	}

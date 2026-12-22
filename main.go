@@ -57,10 +57,17 @@ const (
 	// at jobs but not change them, so that agents cannot multiply themselves.
 	agentRunEnv = "LAUNCHJOB_AGENT_RUN"
 
+	// jobEnvName and runEnvName tell a job its own name and run.
+	jobEnvName = "LAUNCHJOB_JOB"
+	runEnvName = "LAUNCHJOB_RUN_ID"
+
 	recentRuns = 10
 
 	exitTimeout = 124 // as in timeout(1)
 )
+
+// savedEnv lists the variables that add copies from its own environment.
+var savedEnv = []string{"PATH", "LANG", "LC_ALL"}
 
 type usageError struct{ error }
 
@@ -256,7 +263,7 @@ func (a *App) add(args []string) error {
 		return fmt.Errorf("working directory %s does not exist", job.Cwd)
 	}
 	// launchd starts jobs with a minimal PATH and no locale.
-	for _, k := range []string{"PATH", "LANG", "LC_ALL"} {
+	for _, k := range savedEnv {
 		if v, ok := os.LookupEnv(k); ok {
 			if _, given := env[k]; !given {
 				env[k] = v
@@ -354,6 +361,9 @@ func resolveCommand(name, cwd string) (string, error) {
 // register stores the job and loads it. If launchd refuses a replacement, the
 // previous job is put back.
 func (a *App) register(job *Job) error {
+	if err := a.checkNotSelf(job.Name); err != nil {
+		return err
+	}
 	// Unload first: an old runner must not write to the new job's files. Try twice,
 	// because a job that unloads only after the first wait would stay unregistered.
 	if err := a.launchd.Unload(job.Name); err != nil && a.launchd.Unload(job.Name) != nil {
@@ -374,10 +384,25 @@ func (a *App) register(job *Job) error {
 	return a.show(job)
 }
 
+// checkNotSelf refuses to change the job this process belongs to. launchd would
+// kill the process along with the job, leaving the change half done. A process
+// that outlived its run, such as a tmux server, still has the variables but is
+// not part of the job any more.
+func (a *App) checkNotSelf(name string) error {
+	if os.Getenv(jobEnvName) == name && a.store.runnerAlive(name, os.Getenv(runEnvName)) {
+		return fmt.Errorf("job %q cannot change itself while it is running", name)
+	}
+	return nil
+}
+
 // activate saves and loads a job that is not loaded.
 func (a *App) activate(job *Job) error {
 	plist, err := buildPlist(job, a.executable, a.store.root, a.store.runnerLog(job.Name))
 	if err != nil {
+		return err
+	}
+	// A leftover manual request would make RunAtLoad run a one-shot job now.
+	if err := os.Remove(a.store.requestFile(job.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := a.store.saveJob(job); err != nil {
@@ -391,7 +416,12 @@ func (a *App) pause(args []string) error {
 	if err != nil {
 		return err
 	}
-	if job.State == stateCompleted {
+	if err := a.checkNotSelf(job.Name); err != nil {
+		return err
+	}
+	// A one-shot job is marked completed when it starts, so while it is still
+	// loaded it may be running and can be stopped.
+	if job.State == stateCompleted && !a.launchd.Loaded(job.Name) {
 		return fmt.Errorf("job %q was a one-shot job and has already run", job.Name)
 	}
 	if err := a.launchd.Unload(job.Name); err != nil {
@@ -436,6 +466,9 @@ func (a *App) remove(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := a.checkNotSelf(job.Name); err != nil {
+		return err
+	}
 	if err := a.launchd.Unload(job.Name); err != nil {
 		return err
 	}
@@ -452,6 +485,8 @@ func (a *App) remove(args []string) error {
 // startTimeout covers launchd's 10 second throttle between starts of one job.
 const startTimeout = 30 * time.Second
 
+const startRetry = 2 * time.Second
+
 func (a *App) run(args []string) error {
 	fs := newFlags("run")
 	noWait := fs.Bool("no-wait", false, "")
@@ -465,6 +500,13 @@ func (a *App) run(args []string) error {
 	last, err := a.store.latestRun(job.Name)
 	if err != nil {
 		return err
+	}
+	if last != nil && last.Status != statusRunning {
+		a.awaitRunnerExit(job.Name, last.ID)
+		// A scheduled run may have started in the meantime.
+		if last, err = a.store.latestRun(job.Name); err != nil {
+			return err
+		}
 	}
 	if last != nil && last.Status == statusRunning {
 		return fmt.Errorf("job %q is already running (run %s)", job.Name, last.ID)
@@ -494,8 +536,19 @@ func (a *App) run(args []string) error {
 	return exitError(1)
 }
 
-func (a *App) awaitRun(name, request string, finish bool) (*Run, error) {
+// awaitRunnerExit waits for the runner of a finished run to go away, because
+// launchd does not start a job whose previous process is still alive.
+func (a *App) awaitRunnerExit(name, id string) {
 	deadline := time.Now().Add(startTimeout)
+	for a.store.runnerAlive(name, id) && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (a *App) awaitRun(name, request string, finish bool) (*Run, error) {
+	started := time.Now()
+	deadline := started.Add(startTimeout)
+	var retryErr error
 	id := ""
 	for ; ; time.Sleep(100 * time.Millisecond) {
 		if id == "" {
@@ -510,7 +563,15 @@ func (a *App) awaitRun(name, request string, finish bool) (*Run, error) {
 			}
 			if id == "" {
 				if time.Now().After(deadline) {
-					return nil, fmt.Errorf("launchd did not start %q within %s; see %s", name, startTimeout, a.store.runnerLog(name))
+					err := fmt.Errorf("launchd did not start %q within %s; see %s", name, startTimeout, a.store.runnerLog(name))
+					return nil, errors.Join(err, retryErr)
+				}
+				// launchd ignores a start while the previous process is still
+				// exiting, so ask again until the request is picked up. A failed
+				// retry is not final: the first start may still go through.
+				if _, err := os.Stat(a.store.requestFile(name)); err == nil && time.Since(started) > startRetry {
+					started = time.Now()
+					retryErr = a.launchd.Start(name)
 				}
 				continue
 			}

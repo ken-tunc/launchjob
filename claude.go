@@ -78,6 +78,7 @@ func (c *ClaudeOptions) args(sessionID string) []string {
 // parseClaudeOutput reads the JSON that `claude -p` printed. The error is the
 // failure Claude reported, which can come with exit code 0.
 func parseClaudeOutput(out []byte, run *ClaudeRun) (answer string, err error) {
+	out = resultMessage(out)
 	var v struct {
 		Subtype           string   `json:"subtype"`
 		IsError           bool     `json:"is_error"`
@@ -116,6 +117,25 @@ func parseClaudeOutput(out []byte, run *ClaudeRun) (answer string, err error) {
 		return "", fmt.Errorf("claude: %s", msg)
 	}
 	return strings.Join(append(v.EarlierResults, v.Result), "\n\n"), nil
+}
+
+// resultMessage returns the result object. Claude prints it on its own, or as
+// part of an array of all messages when the user turned on the verbose setting,
+// which --restricted does not ignore.
+func resultMessage(out []byte) []byte {
+	var messages []json.RawMessage
+	if json.Unmarshal(out, &messages) != nil {
+		return out
+	}
+	for _, m := range slices.Backward(messages) {
+		var v struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(m, &v) == nil && v.Type == "result" {
+			return m
+		}
+	}
+	return out
 }
 
 // splitTools splits a comma-separated list, leaving commas inside parentheses.

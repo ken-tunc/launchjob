@@ -155,7 +155,7 @@ func buildPlist(j *Job, executable, root, logFile string) ([]byte, error) {
 		}
 		entries = c.calendarEntries()
 	case s.At != nil:
-		at := s.At.Local()
+		at := s.atLocal()
 		entries = [][]calendarKey{{{"Month", int(at.Month())}, {"Day", at.Day()}, {"Hour", at.Hour()}, {"Minute", at.Minute()}}}
 		// Catches up at login if the Mac was off at the scheduled time. The
 		// runner exits at once when the job is not due yet.

@@ -14,8 +14,7 @@ def Job.Good (s : State) (j : Job) : Prop := j.Unused s ∧ j.reg.id < s.nextId
 def RunnerOk (s : State) : Prop := match s.runner with
   | .none | .retiring => True
   | .read j | .manual j | .decide j => s.disk = some j
-  | .recorded j => s.disk = some { j with status := .completed } ∧ j.reg.oneShot = true ∧
-      s.runs j.reg = 0 ∧ s.due j.reg = true
+  | .recorded j => s.disk = some { j with status := .completed } ∧ j.reg.oneShot = true ∧ s.runs j.reg = 0
   | .running _ => ∃ d, s.disk = some d ∧ (d.reg.oneShot = true → d.status = .completed)
 
 def CliOk (s : State) : Prop := match s.cli with
@@ -66,15 +65,22 @@ theorem paused_is_quiet {s : State} (h : Reachable s) {j : Job} (hd : s.disk = s
   have q := i.quiet j hd hp
   exact ⟨q.1, q.2, i.unloaded q.1⟩
 
-/-- A scheduled run only starts for the registered job, never while it is paused, and
-never before the time of a one-shot job. -/
+/-- A scheduled run only starts for the registered job, never while it is paused. A
+one-shot job is marked completed first. -/
 theorem scheduled_start {s s' : State} (h : Reachable s) {e : Event} (hs : step s e = some s')
     {r : Reg} (hr : s'.runs r ≠ s.runs r) :
-    ∃ j, s.disk = some j ∧ j.reg = r ∧ j.status ≠ .paused ∧ (r.oneShot = true → s.due r = true) := by
+    ∃ j, s.disk = some j ∧ j.reg = r ∧ j.status ≠ .paused ∧
+      (r.oneShot = true → j.status = .completed) := by
   obtain ⟨_, _, _, _, _, runner, _⟩ := reachable_inv h
   cases e <;> simp only [step, unload] at hs <;> (repeat' split at hs) <;>
     simp only [Option.some.injEq, reduceCtorEq] at hs <;> subst hs <;>
     simp_all only [RunnerOk, count] <;> grind
+
+/-- The runner only marks a one-shot job completed when its time has come. -/
+theorem recorded_when_due {s s' : State} {e : Event} (hs : step s e = some s') {j : Job}
+    (h' : s'.runner = .recorded j) : s.runner = .recorded j ∨ s.due j.reg = true := by
+  cases e <;> simp only [step, unload] at hs <;> (repeat' split at hs) <;>
+    simp only [Option.some.injEq, reduceCtorEq] at hs <;> subst hs <;> grind
 
 /-- info: 'LaunchJob.Lifecycle.one_shot_at_most_once' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms one_shot_at_most_once

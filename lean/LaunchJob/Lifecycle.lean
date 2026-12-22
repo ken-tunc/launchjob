@@ -73,14 +73,14 @@ structure State where
 inductive Event
   -- launchd and time
   | start -- for any reason: the schedule, RunAtLoad, kickstart
-  | elapse (r : Reg)
+  | setDue (r : Reg) (due : Bool) -- time passes, or the time zone changes
   | expire -- the run request is too old
   | reboot -- power loss, or logout and login
   -- the runner
   | take
   | manualDone (interrupted : Bool)
   | decide
-  | begin
+  | begin (ok : Bool) -- `ok` is false if the run cannot be recorded
   | finish (interrupted : Bool)
   | retire (ok : Bool)
   | kill
@@ -105,7 +105,7 @@ def step (s : State) : Event → Option State
   | .start => match s.loaded, s.runner, s.disk with
     | true, .none, some j => some { s with runner := .read j }
     | _, _, _ => none
-  | .elapse r => some { s with due := fun x => x = r || s.due x }
+  | .setDue r due => some { s with due := fun x => if x = r then due else s.due x }
   | .expire => some { s with request := false }
   | .reboot => some { s with loaded := s.plist, runner := .none, cli := .idle }
   | .take => match s.runner with
@@ -124,8 +124,10 @@ def step (s : State) : Event → Option State
         else if !s.due j.reg then some { s with runner := .none }
         else some { s with disk := some { j with status := .completed }, runner := .recorded j }
     | _ => none
-  | .begin => match s.runner with
-    | .recorded j => some { s with runner := .running j, runs := count s.runs j.reg }
+  | .begin ok => match s.runner with
+    | .recorded j =>
+      if ok then some { s with runner := .running j, runs := count s.runs j.reg }
+      else some { s with runner := .retiring }
     | _ => none
   | .finish interrupted => match s.runner with
     | .running j => some { s with runner := if j.reg.oneShot && !interrupted then .retiring else .none }
@@ -141,7 +143,8 @@ def step (s : State) : Event → Option State
     | .idle, some _ => some { s with cli := .checkLoaded }
     | _, _ => none
   | .pause => match s.cli, s.disk with
-    | .idle, some j => if j.status = .completed then none else some { s with cli := .pause }
+    -- The CLI refuses a completed job that is not loaded, but here nothing depends on it.
+    | .idle, some _ => some { s with cli := .pause }
     | _, _ => none
   | .remove => match s.cli, s.disk with
     | .idle, some _ => some { s with cli := .remove }
@@ -162,10 +165,12 @@ def step (s : State) : Event → Option State
           | .paused => j.reg.oneShot && s.due j.reg
         some { s with cli := if refused then .idle else .replace { j with status := .active } }
     | .replace new => unload s (.save new s.disk)
-    | .save new prev => some { s with disk := some new, cli := .load prev }
+    | .save new prev => some { s with disk := some new, request := false, cli := .load prev }
     | .load prev => some { s with plist := ok, loaded := ok, cli := if ok then .idle else .restore prev }
     | .restore prev => match prev with
-      | some p => some { s with disk := prev, cli := if p.status = .active then .reload else .idle }
+      | some p =>
+        if p.status = .active then some { s with disk := prev, request := false, cli := .reload }
+        else some { s with disk := prev, cli := .idle }
       | none => some { s with disk := none, request := false, cli := .idle }
     | .reload => some { s with plist := ok, loaded := ok, cli := .idle }
     | .pause => unload s .savePaused

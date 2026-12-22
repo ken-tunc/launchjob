@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -28,7 +29,9 @@ func (a *App) view(job *Job) (*jobView, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &jobView{Job: job, Loaded: a.launchd.Loaded(job.Name), ScheduleText: job.Schedule.String(), LastRun: last}
+	shown := *job
+	shown.Env = hideEnv(job.Env)
+	v := &jobView{Job: &shown, Loaded: a.launchd.Loaded(job.Name), ScheduleText: job.Schedule.String(), LastRun: last}
 	switch {
 	case job.State != stateActive:
 	case !v.Loaded:
@@ -41,10 +44,23 @@ func (a *App) view(job *Job) (*jobView, error) {
 		case job.Schedule.At != nil:
 			v.Note = "if missed because of sleep, power-off or logout, it runs at the next wake or login"
 		default:
-			v.Note = "intervals that pass during sleep are skipped; launchd does not report the next time"
+			v.Note = "intervals that pass during sleep are skipped, and the interval restarts at login; launchd does not report the next time"
 		}
 	}
 	return v, nil
+}
+
+// hideEnv masks the values given with --env, which may be secrets, so that they
+// do not end up in terminals or agent transcripts.
+func hideEnv(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env))
+	for k, v := range env {
+		if !slices.Contains(savedEnv, k) {
+			v = "***"
+		}
+		out[k] = v
+	}
+	return out
 }
 
 func formatTime(t *time.Time) string {

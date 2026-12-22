@@ -43,14 +43,19 @@ func (r *Runner) Exec(name string) error {
 	}
 	if id := r.takeRequest(name); id != "" {
 		interrupted, err := r.execute(job, triggerManual, id)
-		// launchd drops a one-shot time that passes during a manual run, so
-		// fall through to it here.
-		if err != nil || interrupted || !job.Schedule.due(time.Now()) {
+		if interrupted || !job.Schedule.due(time.Now()) {
 			return err
 		}
+		// launchd drops a one-shot time that passes during a manual run, so
+		// handle it here, even if the manual run could not be reported.
+		return errors.Join(err, r.execScheduled(job))
 	}
+	return r.execScheduled(job)
+}
+
+func (r *Runner) execScheduled(job *Job) error {
 	if job.State == stateCompleted {
-		return r.launchd.Retire(name) // the earlier run could not clean up
+		return r.launchd.Retire(job.Name) // the earlier run could not clean up
 	}
 	if job.State != stateActive {
 		return nil
@@ -68,10 +73,10 @@ func (r *Runner) Exec(name string) error {
 		return err
 	}
 	interrupted, err := r.execute(job, triggerSchedule, "")
-	if err != nil || interrupted {
+	if interrupted {
 		return err // launchd is already unloading the job
 	}
-	return r.launchd.Retire(name)
+	return errors.Join(err, r.launchd.Retire(job.Name))
 }
 
 func (r *Runner) takeRequest(name string) string {
@@ -199,10 +204,16 @@ func isEmpty(f *os.File) bool {
 	return err == nil && info.Size() == 0
 }
 
+// terminate gives the whole group killGrace to exit. A shell often dies at once
+// while the command it started is still cleaning up.
 func terminate(group int, done <-chan error) error {
+	deadline := time.Now().Add(killGrace)
 	_ = syscall.Kill(group, syscall.SIGTERM)
 	select {
 	case err := <-done:
+		for syscall.Kill(group, 0) == nil && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
 		return err
 	case <-time.After(killGrace):
 		_ = syscall.Kill(group, syscall.SIGKILL)
@@ -236,7 +247,7 @@ func jobEnv(job *Job, run *Run) []string {
 	for k, v := range job.Env {
 		env = append(env, k+"="+v)
 	}
-	env = append(env, "LAUNCHJOB_JOB="+job.Name, "LAUNCHJOB_RUN_ID="+run.ID)
+	env = append(env, jobEnvName+"="+job.Name, runEnvName+"="+run.ID)
 	if job.Claude != nil {
 		env = append(env, agentRunEnv+"=1")
 	}
