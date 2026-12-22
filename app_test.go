@@ -585,6 +585,28 @@ func TestJobCannotChangeItself(t *testing.T) {
 	h.must("rm", "j")
 }
 
+func TestSkill(t *testing.T) {
+	want, err := os.ReadFile("skills/launchjob/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := (&App{out: &out}).skill(nil); err != nil || out.String() != string(want) {
+		t.Errorf("%v\n%s", err, out.String())
+	}
+	out.Reset()
+	var got map[string]string
+	if err := (&App{out: &out}).skill([]string{"--json"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got["skill"] != string(want) {
+		t.Errorf("--json: %v\n%s", err, out.String())
+	}
+	if err := (&App{out: &out}).skill([]string{"extra"}); err == nil {
+		t.Error("an argument was accepted")
+	}
+}
+
 func TestAddRejects(t *testing.T) {
 	h := newHarness(t)
 	fakeClaude(t, "true")

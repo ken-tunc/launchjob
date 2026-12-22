@@ -17,11 +17,11 @@ go install github.com/ken-tunc/launchjob@latest
 
 Make sure `$(go env GOPATH)/bin` is on your PATH. The plists point at this binary, so `add` your jobs again if you move it.
 
-To teach agents how to use it, clone this repository and link the Skill:
+`launchjob skill` prints a guide for agents that matches the installed version. To make it a Claude Code Skill, save it, and save it again after each update:
 
 ```sh
-mkdir -p ~/.claude/skills
-ln -s "$PWD/skills/launchjob" ~/.claude/skills/launchjob
+mkdir -p ~/.claude/skills/launchjob
+launchjob skill > ~/.claude/skills/launchjob/SKILL.md
 ```
 
 ## Commands
@@ -34,6 +34,7 @@ ln -s "$PWD/skills/launchjob" ~/.claude/skills/launchjob
 | `logs <name> [--run ID] [--lines N]` | Standard output and standard error |
 | `result <name> [--run ID]` | Final answer of a `--claude` job |
 | `pause` / `resume` / `rm <name>` | Stop, restart or delete (`rm` also deletes the history) |
+| `skill` | Print the guide for agents |
 
 Every command accepts `--json`. `launchjob help` lists all options.
 
