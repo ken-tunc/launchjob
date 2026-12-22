@@ -1,0 +1,9 @@
+name = "launchjob"
+defaultTargets = ["LaunchJob", "spec"]
+
+[[lean_lib]]
+name = "LaunchJob"
+
+[[lean_exe]]
+name = "spec"
+root = "Main"

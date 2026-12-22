@@ -20,3 +20,19 @@ jobs:
       - run: go test -race -v ./...
         env:
           LAUNCHJOB_E2E: "1"
+  spec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          build-args: --wfail # an unfinished proof is only a warning
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - run: go test -v -run MatchesSpec .
+        env:
+          LAUNCHJOB_SPEC: ${{ github.workspace }}/lean/.lake/build/bin/spec
