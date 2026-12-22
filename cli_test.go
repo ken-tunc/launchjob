@@ -78,7 +78,10 @@ func TestStatusText(t *testing.T) {
 		`"-c" "exit 3"]`, "timeout:  1m30s\n", "notify:   never\n", "no runs yet; `launchjob run j`")
 	_, _ = h.do("run", "j")
 	out := h.must("status", "j")
-	h.contains(out, "RUN ", " (exit 3)")
+	h.contains(out, "RUN ")
+	if !regexp.MustCompile(`failed \d{4}-\d\d-\d\d \d\d:\d\d \(exit 3\)`).MatchString(out) {
+		t.Errorf("the result is missing from:\n%s", out)
+	}
 	if strings.Contains(out, "no runs yet") {
 		t.Errorf("no runs yet, although it ran:\n%s", out)
 	}
@@ -172,6 +175,22 @@ func TestCorruptRunIsReported(t *testing.T) {
 	}
 	for _, command := range []string{"status", "logs", "run"} {
 		h.fails("run.json", command, "j")
+	}
+}
+
+// A run directory has no run.json while it is being created or pruned.
+func TestUnfinishedRunDirectoryIsSkipped(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "true")
+	h.must("run", "j")
+	want := h.latest("j").ID
+	_, lock, err := h.app.store.createRun("j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if r := h.latest("j"); r == nil || r.ID != want {
+		t.Errorf("latest run is %+v, want %s", r, want)
 	}
 }
 
