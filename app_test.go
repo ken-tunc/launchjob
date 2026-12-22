@@ -18,6 +18,7 @@ import (
 
 // fakeLaunchd starts the real runner in a goroutine.
 type fakeLaunchd struct {
+	start   func(name string) error // replaces Start when set
 	mu      sync.Mutex
 	loaded  map[string]string
 	loadErr error
@@ -52,6 +53,9 @@ func (f *fakeLaunchd) Loaded(name string) bool {
 }
 
 func (f *fakeLaunchd) Start(name string) error {
+	if f.start != nil {
+		return f.start(name)
+	}
 	f.wg.Go(func() { _ = f.runner.Exec(name) })
 	return nil
 }
@@ -444,6 +448,58 @@ func TestRunWaitsForPreviousRunner(t *testing.T) {
 	}
 }
 
+func TestRunSeesRunStartedWhileWaiting(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "true")
+	id, lock, err := h.app.store.createRun("j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.app.store.saveRun("j", &Run{ID: id, Status: statusSucceeded, StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	next := make(chan *os.File, 1)
+	time.AfterFunc(200*time.Millisecond, func() {
+		id, nextLock, err := h.app.store.createRun("j")
+		if err == nil {
+			err = h.app.store.saveRun("j", &Run{ID: id, Status: statusRunning, StartedAt: time.Now()})
+		}
+		if err != nil {
+			t.Error(err)
+		}
+		next <- nextLock
+		lock.Close()
+	})
+	_, err = h.do("run", "j")
+	(<-next).Close()
+	if err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Errorf("got %v", err)
+	}
+	if _, err := os.Stat(h.app.store.requestFile("j")); err == nil {
+		t.Error("a run request was left behind")
+	}
+}
+
+func TestRunSurvivesFailedStartRetry(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "true")
+	starts := 0
+	h.launchd.start = func(name string) error {
+		if starts++; starts > 1 {
+			return errors.New("already in progress")
+		}
+		h.launchd.wg.Go(func() { // launchd throttles the first start
+			time.Sleep(startRetry + 500*time.Millisecond)
+			_ = h.runner.Exec(name)
+		})
+		return nil
+	}
+	h.must("run", "j")
+	if starts < 2 {
+		t.Error("the start was not retried")
+	}
+}
+
 func TestPauseStopsRunningOneShot(t *testing.T) {
 	h := newHarness(t)
 	h.must("add", "once", "--at", "+2h", "--", "true")
@@ -507,7 +563,13 @@ func TestJobCannotChangeItself(t *testing.T) {
 	h := newHarness(t)
 	h.must("add", "j", "--every", "1h", "--", "true")
 	h.must("add", "other", "--every", "1h", "--", "true")
+	id, lock, err := h.app.store.createRun("j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
 	t.Setenv(jobEnvName, "j")
+	t.Setenv(runEnvName, id)
 	for _, args := range [][]string{{"add", "j", "--every", "2h", "--", "true"}, {"pause", "j"}, {"rm", "j"}} {
 		if _, err := h.do(args...); err == nil || !strings.Contains(err.Error(), "itself") {
 			t.Errorf("%q: %v", args, err)
@@ -517,6 +579,10 @@ func TestJobCannotChangeItself(t *testing.T) {
 		t.Error("the job was unloaded")
 	}
 	h.must("rm", "other")
+	// A process that outlives the run, such as a tmux server, is not the job.
+	lock.Close()
+	h.must("pause", "j")
+	h.must("rm", "j")
 }
 
 func TestAddRejects(t *testing.T) {

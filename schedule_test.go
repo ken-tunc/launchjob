@@ -115,6 +115,27 @@ func TestAtFollowsTheTimeZone(t *testing.T) {
 	}
 }
 
+func TestAtInTheRepeatedHour(t *testing.T) {
+	old := time.Local
+	defer func() { time.Local = old }()
+	var err error
+	if time.Local, err = time.LoadLocation("America/New_York"); err != nil {
+		t.Skip(err)
+	}
+	now := time.Date(2026, 11, 1, 6, 10, 0, 0, time.UTC).Local() // the second 01:10 that night
+	at, err := parseAt("+20m", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Schedule{At: &at}
+	if s.due(now) || !s.due(now.Add(20*time.Minute)) {
+		t.Error("the job is not due 20 minutes later")
+	}
+	if next := s.Next(now); next == nil || !next.Equal(now.Add(20*time.Minute)) {
+		t.Errorf("next: %v", next)
+	}
+}
+
 func TestParseAt(t *testing.T) {
 	now := time.Date(2026, 12, 22, 9, 0, 30, 0, time.Local)
 	for in, want := range map[string]string{

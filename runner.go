@@ -247,7 +247,7 @@ func jobEnv(job *Job, run *Run) []string {
 	for k, v := range job.Env {
 		env = append(env, k+"="+v)
 	}
-	env = append(env, jobEnvName+"="+job.Name, "LAUNCHJOB_RUN_ID="+run.ID)
+	env = append(env, jobEnvName+"="+job.Name, runEnvName+"="+run.ID)
 	if job.Claude != nil {
 		env = append(env, agentRunEnv+"=1")
 	}

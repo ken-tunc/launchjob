@@ -27,6 +27,12 @@ type Schedule struct {
 // launchd reads the calendar entry. This keeps the two in step when the Mac
 // moves to another time zone.
 func (s Schedule) atLocal() time.Time {
+	const wallClock = "2006-01-02 15:04:05"
+	// When clocks go back, an hour repeats and time.Date would pick the first
+	// one, so keep the exact time while the time zone has not changed.
+	if t := s.At.Local(); t.Format(wallClock) == s.At.Format(wallClock) {
+		return t
+	}
 	y, m, d := s.At.Date()
 	return time.Date(y, m, d, s.At.Hour(), s.At.Minute(), s.At.Second(), 0, time.Local)
 }
