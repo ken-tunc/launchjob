@@ -10,8 +10,8 @@ jobs:
     runs-on: macos-latest # launchd is only available on macOS
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: stable
           cache: false # no dependencies
@@ -24,12 +24,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: leanprover/lean-action@v1
+      - uses: actions/checkout@v7.0.1
+      - uses: leanprover/lean-action@v1.8.0
         with:
           lake-package-directory: lean
           build-args: --wfail # an unfinished proof is only a warning
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: stable
           cache: false
