@@ -67,7 +67,7 @@ Give exactly one schedule:
 - **Run `launchjob run` once after adding a job.** It uses the same launchd environment as the scheduled runs.
 - **`Not logged in`:** Claude Code started by launchd sometimes cannot read its credentials from the keychain. One way around this is to create a token with `claude setup-token` and pass it with `--env CLAUDE_CODE_OAUTH_TOKEN=...`.
 - **No notifications:** they are sent through `osascript`, so allow Script Editor under Notifications in System Settings.
-- **A timeout with no output, or `Operation not permitted`:** background processes cannot read files in Documents, Desktop or Downloads until macOS allows it. This also applies when `~/.claude` or `~/.config/git` is a symlink to dotfiles in one of those folders. If a permission dialog appears during `launchjob run`, allow it. If none appears, you can add `launchjob` to Full Disk Access under Privacy & Security in System Settings, though that covers the whole Mac. Rebuilding launchjob may require granting access again.
+- **A timeout with no output, or `Operation not permitted`:** background processes cannot read files in Documents, Desktop or Downloads until macOS allows it. This also applies when `~/.claude` or `~/.config/git` is a symlink to dotfiles in one of those folders. If a permission dialog appears during `launchjob run`, allow it. Waiting for the answer counts toward `--timeout`. If none appears, you can add `launchjob` to Full Disk Access under Privacy & Security in System Settings, though that covers the whole Mac. Rebuilding launchjob may require granting access again.
 
 ## Development
 
@@ -75,3 +75,5 @@ Give exactly one schedule:
 go test ./...
 LAUNCHJOB_E2E=1 go test ./...   # macOS only; registers e2e-* jobs in the real launchd and removes them afterwards
 ```
+
+GitHub Actions are locked in `.github/workflows/actions.lock`. After changing a `uses:` line, run `gh actions-lock` ([gh-actions-lock](https://github.com/github/gh-actions-lock)) and commit the result; CI checks it.
