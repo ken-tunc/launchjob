@@ -192,7 +192,7 @@ func TestTimeoutKillsTheWholeGroup(t *testing.T) {
 	if !errors.As(err, &code) || code != exitTimeout {
 		t.Errorf("got %v, want exit %d", err, exitTimeout)
 	}
-	if r := h.latest("slow"); r.Status != statusTimedOut {
+	if r := h.latest("slow"); r.Status != statusTimedOut || !strings.Contains(r.Error, "no output") {
 		t.Errorf("run: %+v", r)
 	}
 	b, err := os.ReadFile(pidFile)

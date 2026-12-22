@@ -65,7 +65,7 @@ ln -s "$PWD/skills/launchjob" ~/.claude/skills/launchjob
 - **登録したら一度 `launchjob run` を実行してください。** 本番と同じlaunchdの環境で確認できます。
 - **`Not logged in` と出る:** launchdから起動したClaude Codeがキーチェーンの認証情報を読めない場合があります。`claude setup-token` で作ったトークンを `--env CLAUDE_CODE_OAUTH_TOKEN=...` で渡す方法があります。
 - **通知が出ない:** `osascript` から送るため、システム設定の「通知」で「スクリプトエディタ」を許可してください。
-- **`Operation not permitted` と出る:** デスクトップ、書類、ダウンロードなどは、バックグラウンドのプロセスからのアクセスをmacOSが制限しています。別の場所に置くか、システム設定の「プライバシーとセキュリティ」で許可してください。
+- **何も出力せずにタイムアウトする、または `Operation not permitted` と出る:** 書類、デスクトップ、ダウンロードの中のファイルは、macOSが許可するまでバックグラウンドのプロセスから読めません。`~/.claude` や `~/.config/git` が書類フォルダ内のdotfilesへのシンボリックリンクになっている場合も同じです。`launchjob run` の実行中に許可のダイアログが出たら許可してください。出ないときは、システム設定の「プライバシーとセキュリティ」の「フルディスクアクセス」に `launchjob` を追加する方法があります。ただし、範囲はMac全体に広がります。launchjobをビルドし直すと、もう一度許可が必要になる場合があります。
 
 ## 開発
 

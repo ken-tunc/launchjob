@@ -165,6 +165,11 @@ func (r *Runner) runProcess(job *Job, run *Run, argv []string) {
 	case <-timeout:
 		run.Status = statusTimedOut
 		run.Error = fmt.Sprintf("stopped after the %s timeout", time.Duration(job.TimeoutSeconds)*time.Second)
+		if isEmpty(stdout) && isEmpty(stderr) {
+			// macOS blocks a background process that opens a protected file
+			// until the user answers a dialog, which looks like a silent hang.
+			run.Error += " with no output; macOS may be holding it for permission to read Documents, Desktop or Downloads"
+		}
 		err = terminate(group, done)
 	case sig := <-r.stop:
 		run.Status = statusInterrupted
@@ -187,6 +192,11 @@ func (r *Runner) runProcess(job *Job, run *Run, argv []string) {
 		return
 	}
 	run.Status = statusSucceeded
+}
+
+func isEmpty(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Size() == 0
 }
 
 func terminate(group int, done <-chan error) error {
@@ -241,7 +251,7 @@ func notification(job *Job, run *Run, answer string) (title, body string) {
 		return "✅ " + job.Name, truncate(answer, 200)
 	}
 	return "❌ " + job.Name + " " + strings.ReplaceAll(run.Status, "_", " "),
-		truncate(run.Error, 140) + "\nlaunchjob logs " + job.Name
+		truncate(run.Error, 200) + "\nlaunchjob logs " + job.Name
 }
 
 func truncate(s string, n int) string {
