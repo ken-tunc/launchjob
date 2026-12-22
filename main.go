@@ -2,6 +2,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,6 +16,12 @@ import (
 	"time"
 )
 
+// skill is the guide for agents. It ships in the binary so that it always
+// matches the installed version.
+//
+//go:embed skills/launchjob/SKILL.md
+var skill string
+
 const usage = `launchjob schedules commands and Claude Code prompts on macOS (launchd).
 
   launchjob add <name> <schedule> [options] -- <command> [args...]
@@ -25,6 +32,7 @@ const usage = `launchjob schedules commands and Claude Code prompts on macOS (la
   launchjob logs <name> [--run ID] [--lines N]
   launchjob result <name> [--run ID]      final answer of a --claude job
   launchjob pause|resume|rm <name>
+  launchjob skill                         guide for agents, in SKILL.md format
 
 Every command accepts --json. Adding an existing name replaces that job.
 
@@ -121,6 +129,9 @@ func wantsJSON(args []string) bool {
 }
 
 func start(args []string) error {
+	if args[0] == "skill" {
+		return (&App{out: os.Stdout}).skill(args[1:])
+	}
 	store, err := openStore()
 	if err != nil {
 		return err
@@ -181,7 +192,7 @@ func (a *App) parse(fs *flag.FlagSet, args []string) (string, error) {
 		args = fs.Args()[1:]
 	}
 	want := 1
-	if fs.Name() == "list" {
+	if fs.Name() == "list" || fs.Name() == "skill" {
 		want = 0
 	}
 	if len(names) != want {
@@ -209,6 +220,17 @@ func (a *App) printJSON(v any) error {
 	e.SetEscapeHTML(false)
 	e.SetIndent("", "  ")
 	return e.Encode(v)
+}
+
+func (a *App) skill(args []string) error {
+	if _, err := a.parse(newFlags("skill"), args); err != nil {
+		return err
+	}
+	if a.json {
+		return a.printJSON(map[string]string{"skill": skill})
+	}
+	_, err := io.WriteString(a.out, skill)
+	return err
 }
 
 func (a *App) add(args []string) error {
