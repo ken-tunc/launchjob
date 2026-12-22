@@ -291,5 +291,9 @@ func writeFile(path string, b []byte) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(dir.Sync(), dir.Close())
+	err = dir.Sync()
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) {
+		err = nil // some file systems, such as network mounts, cannot sync a directory
+	}
+	return errors.Join(err, dir.Close())
 }
