@@ -69,6 +69,7 @@ type harness struct {
 }
 
 func newHarness(t *testing.T) *harness {
+	t.Setenv("HOME", t.TempDir()) // the default, in case a mutant ignores LAUNCHJOB_HOME
 	t.Setenv("LAUNCHJOB_HOME", t.TempDir())
 	t.Setenv(agentRunEnv, "")
 	t.Setenv(jobEnvName, "")
@@ -76,6 +77,9 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	start := startTimeout
+	startTimeout = 5 * time.Second // the fake starts jobs at once
+	t.Cleanup(func() { startTimeout = start })
 	h := &harness{T: t, launchd: &fakeLaunchd{loaded: map[string]string{}}}
 	h.runner = &Runner{store: store, launchd: h.launchd, stop: make(chan os.Signal, 1),
 		notify: func(title, body string) error {
@@ -329,8 +333,8 @@ func TestPauseResumeRemove(t *testing.T) {
 	h := newHarness(t)
 	h.must("add", "j", "--cron", "0 9 * * *", "--", "true")
 	h.must("pause", "j")
-	if h.launchd.Loaded("j") {
-		t.Error("still loaded")
+	if job, err := h.app.store.loadJob("j"); err != nil || job.State != statePaused || h.launchd.Loaded("j") {
+		t.Errorf("job %+v, %v, loaded %v", job, err, h.launchd.Loaded("j"))
 	}
 	if _, err := h.do("run", "j"); err == nil {
 		t.Error("paused job ran")
@@ -342,6 +346,9 @@ func TestPauseResumeRemove(t *testing.T) {
 	h.must("rm", "j")
 	if _, err := h.do("status", "j"); err == nil || h.launchd.Loaded("j") {
 		t.Error("job survived rm")
+	}
+	if _, err := os.Stat(h.app.store.jobDir("j")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("rm left files: %v", err)
 	}
 }
 
@@ -692,6 +699,12 @@ func TestAddRejects(t *testing.T) {
 		"add j --every 1h --cwd /nonexistent -- true",
 		"add j --every 1h -- no-such-command",
 		"add j --every 1h --claude hi --allow-tools ,",
+		"add j --every 1h --claude hi --max-turns 0",
+		"add j --every 1h --claude hi --max-budget-usd -1",
+		"add j --every 1h --env novalue -- true",
+		"add j --every 1h --env =x -- true",
+		"add j --every 1h --timeout -1s -- true",
+		"add j --every 1h --timeout 1500ms -- true",
 		"bogus",
 	} {
 		if out, err := h.do(strings.Fields(line)...); err == nil {

@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version: stable
-          cache: false # no dependencies
+          cache: false # one small test dependency
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race -v ./...
@@ -36,3 +36,14 @@ jobs:
       - run: go test -v -run MatchesSpec .
         env:
           LAUNCHJOB_SPEC: ${{ github.workspace }}/lean/.lake/build/bin/spec
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.1
+      - run: gremlins unleash # settings are in .gremlins.yaml

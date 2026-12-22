@@ -76,6 +76,25 @@ go test ./...
 LAUNCHJOB_E2E=1 go test ./...   # macOS only; registers e2e-* jobs in the real launchd and removes them afterwards
 ```
 
+### Tests
+
+Prefer tests that would notice a mistake over tests that only run the code:
+
+- **Property tests** (`property_test.go`) state what must hold for every input, and [rapid](https://github.com/flyingmutant/rapid) searches for a counterexample. For example, the next run that `status` shows is when launchd would fire, also when clocks change. Search harder with `go test -run 'Next|At|Plist' . -rapid.checks=10000`.
+- **Mutation tests** make small changes to the code, such as `<` to `<=`, and check that some test fails. A mutant that lives points at a missing test, or at code that makes no difference:
+
+```sh
+go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.1
+gremlins unleash                    # the whole module
+gremlins unleash --diff origin/main # only the lines you changed
+```
+
+CI fails when too few mutants are caught. `launchctl` itself is only exercised by the macOS test above, so mutants there count as not covered.
+
+rapid is only used by tests. The launchjob binary has no dependencies outside the standard library.
+
+### GitHub Actions
+
 GitHub Actions are locked in `.github/workflows/actions.lock`. After changing a `uses:` line, run `gh actions-lock` ([gh-actions-lock](https://github.com/github/gh-actions-lock)) and commit the result; CI checks it.
 
 ### Specification in Lean
