@@ -106,7 +106,11 @@ func parseCron(expr string) (*cronSpec, error) {
 	c := &cronSpec{values[0], values[1], values[2], values[3], values[4]}
 	// cron ORs the two day fields, except that a field starting with "*" (such
 	// as "*/2") is ANDed. launchd can only express OR, so reject the AND form.
-	if c.dom != nil && c.dow != nil && (parts[2][0] == '*' || parts[4][0] == '*') {
+	either := parts[2][0] != '*' && parts[4][0] != '*'
+	if either && (c.dom == nil || c.dow == nil) {
+		c.dom, c.dow = nil, nil // a full range such as "1-31" already matches every day
+	}
+	if !either && c.dom != nil && c.dow != nil {
 		return nil, errors.New("launchd cannot combine a stepped day field (*/n) with the other day field; list the days instead")
 	}
 	if _, ok := c.next(time.Now()); !ok {
@@ -148,6 +152,9 @@ func (f cronField) parse(s string) ([]int, error) {
 				}
 			case !hasStep:
 				hi = lo
+			case f.max == 7:
+				// Crons disagree on whether "5/2" reaches Sunday as day 7.
+				return nil, fmt.Errorf("ambiguous day of week %q in cron expression: give a range such as 5-7/2, or list the days", item)
 			}
 		}
 		for v := lo; v <= hi; v += step {

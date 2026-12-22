@@ -40,6 +40,8 @@ Every command accepts `--json`. `launchjob help` lists all options.
 Give exactly one schedule:
 
 - `--cron "0 9 * * 1-5"`: in the Mac's local time
+  - If both day fields are given, the job runs when either matches, as in other crons. A full range such as `1-31` counts as given, so `0 0 1-31 * 1` runs every day; only a field starting with `*` leaves the choice to the other one
+  - Day-of-week steps need `*` or a range: write `5-7/2` (Friday and Sunday), because crons disagree on whether `5/2` includes Sunday
 - `--every 30m`: a fixed interval of at least one minute
 - `--at "15:04"`: once. `"+30m"` and `"2026-01-31 15:04"` also work. The job is unloaded after it runs, and its history stays until you `rm` it
 

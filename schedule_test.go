@@ -50,7 +50,7 @@ func TestCronRejects(t *testing.T) {
 	for _, expr := range []string{
 		"", "* * * *", "60 * * * *", "0 24 * * *", "0 0 0 * *", "0 0 * 13 *", "0 0 * * 8",
 		"5-1 * * * *", "*/0 * * * *", "a * * * *", ", * * * *", "0 0 31 2 *", "0 0 */2 * 1",
-		"*/2 */2 */2 */2 *",
+		"*/2 */2 */2 */2 *", "0 0 * * 5/2",
 	} {
 		if _, err := parseCron(expr); err == nil {
 			t.Errorf("%q was accepted", expr)
@@ -74,6 +74,15 @@ func TestCalendarEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := c.calendarEntries(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %v, want %v", expr, got, want)
+		}
+	}
+	for _, expr := range []string{"0 9 1-31 * 1", "0 9 1 * 0-6"} {
+		c, err := parseCron(expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := c.calendarEntries(), [][]calendarKey{{{"Hour", 9}, {"Minute", 0}}}; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: got %v, want %v", expr, got, want)
 		}
 	}
