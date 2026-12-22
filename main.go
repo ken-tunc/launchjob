@@ -354,8 +354,9 @@ func resolveCommand(name, cwd string) (string, error) {
 // register stores the job and loads it. If launchd refuses a replacement, the
 // previous job is put back.
 func (a *App) register(job *Job) error {
-	// Unload first: an old runner must not write to the new job's files.
-	if err := a.launchd.Unload(job.Name); err != nil {
+	// Unload first: an old runner must not write to the new job's files. Try twice,
+	// because a job that unloads only after the first wait would stay unregistered.
+	if err := a.launchd.Unload(job.Name); err != nil && a.launchd.Unload(job.Name) != nil {
 		return err
 	}
 	// Read the previous job only now. A one-shot job may have completed while it
@@ -414,7 +415,13 @@ func (a *App) resume(args []string) error {
 	if err != nil {
 		return err
 	}
-	if job.State == stateActive && a.launchd.Loaded(job.Name) {
+	// Read the job again after the check: a one-shot job may have completed and
+	// unloaded in between, and an older copy would run it twice.
+	loaded := a.launchd.Loaded(job.Name)
+	if job, err = a.store.loadJob(job.Name); err != nil {
+		return err
+	}
+	if job.State == stateActive && loaded {
 		return a.show(job)
 	}
 	if job.State == stateCompleted || job.State == statePaused && job.Schedule.due(time.Now()) {

@@ -65,12 +65,13 @@ func (l *launchctl) Load(name string, plist []byte) error {
 	if err := os.MkdirAll(l.agentsDir, 0o755); err != nil {
 		return err
 	}
+	// After a failure, no plist may be left for launchd to load at login.
 	if err := writeFile(l.plist(name), plist); err != nil {
-		return err
+		return errors.Join(err, l.removePlist(name))
 	}
 	// Bootstrapping a label that was ever disabled fails, so enable it first.
 	if err := l.run("enable", l.target(name)); err != nil {
-		return err
+		return errors.Join(err, l.removePlist(name))
 	}
 	// Right after a bootout, bootstrap can fail briefly with error 5.
 	var err error

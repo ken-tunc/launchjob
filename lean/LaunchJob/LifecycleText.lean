@@ -55,7 +55,7 @@ def Sim.finishCli (m : Sim) (how : String) : Nat → Sim
     | none => m
 
 /-- Runs one line and says whether the command succeeded. A last word of `race:how` lets
-launchd start the runner after the CLI has read the job and before it unloads it. -/
+launchd start the runner after the CLI has read the job and before it asks launchd. -/
 def Sim.line (m : Sim) (words : List String) : Option (Sim × Bool) :=
   let command (e : Event) (how race : String) : Sim × Bool :=
     match m.event e with
@@ -65,14 +65,19 @@ def Sim.line (m : Sim) (words : List String) : Option (Sim × Bool) :=
       (m.finishCli how 10, how == "ok")
   match words with
   | ["add", kind, how, race] => some (command (.add (kind == "at")) how race)
-  | ["resume", how] =>
-    if m.s.loaded && m.s.disk.any (·.status = .active) then some (m, true)
-    else some (command .resume how "-")
+  | ["resume", how, race] => match m.event .resume with
+    | none => some (m, false)
+    | some m => do
+      let m := if race == "-" then m else m.tick race
+      let m ← (← m.event (.cli true)).event (.cli true)
+      if m.s.cli = .idle then return (m, m.s.disk.any (·.status = .active))
+      return (m.finishCli how 10, how == "ok")
   | ["pause", race] => some (command .pause "ok" race)
   | ["rm", race] => some (command .remove "ok" race)
-  | ["run", how] => match m.event .run with
-    | some m => some (m.tick how, how == "ok")
-    | none => some (m, false)
+  | ["run", how] =>
+    if m.s.loaded && m.s.disk.any (·.status = .active) then
+      (m.event .run).map fun m => (m.tick how, how == "ok")
+    else some (m, false)
   | ["tick", how] => some (m.tick how, true)
   | ["elapse"] => match m.s.disk with
     | some j => (m.event (.elapse j.reg)).map (·, true)

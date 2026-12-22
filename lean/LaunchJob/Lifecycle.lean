@@ -10,8 +10,8 @@ Assumptions about the outside world:
 - A job that launchd no longer reports as loaded has no runner. The CLI waits for
   this after `launchctl bootout`.
 - At login, launchd loads exactly the plists that are on disk.
-- Replacing `job.json` is atomic, and only one `launchjob` command changes a job at
-  a time. -/
+- Replacing `job.json` is atomic and survives a power loss, and only one
+  `launchjob` command changes a job at a time. -/
 namespace LaunchJob.Lifecycle
 
 inductive Status | active | paused | completed
@@ -43,6 +43,8 @@ deriving DecidableEq, Repr
 /-- What the CLI does next. `prev` is the job that `register` puts back on failure. -/
 inductive Cli
   | idle
+  | checkLoaded                          -- `resume`: ask launchd, then read the job
+  | reread (loaded : Bool)
   | replace (new : Job)                  -- `register`: unload
   | save (new : Job) (prev : Option Job)
   | load (prev : Option Job)
@@ -136,12 +138,7 @@ def step (s : State) : Event → Option State
     | .idle => some { s with cli := .replace ⟨⟨s.nextId, oneShot⟩, .active⟩, nextId := s.nextId + 1 }
     | _ => none
   | .resume => match s.cli, s.disk with
-    | .idle, some j =>
-      let refused := match j.status with
-        | .completed => true
-        | .active => s.loaded -- nothing to do
-        | .paused => j.reg.oneShot && s.due j.reg
-      if refused then none else some { s with cli := .replace { j with status := .active } }
+    | .idle, some _ => some { s with cli := .checkLoaded }
     | _, _ => none
   | .pause => match s.cli, s.disk with
     | .idle, some j => if j.status = .completed then none else some { s with cli := .pause }
@@ -150,10 +147,20 @@ def step (s : State) : Event → Option State
     | .idle, some _ => some { s with cli := .remove }
     | _, _ => none
   | .run => match s.cli, s.disk with
-    | .idle, some j => if j.status = .active && s.loaded then some { s with request := true } else none
+    -- The CLI checks first that the job is active and loaded, but that may have changed.
+    | .idle, some _ => some { s with request := true }
     | _, _ => none
   | .cli ok => match s.cli with
     | .idle => none
+    | .checkLoaded => some { s with cli := .reread s.loaded }
+    | .reread loaded => match s.disk with
+      | none => some { s with cli := .idle }
+      | some j =>
+        let refused := match j.status with
+          | .completed => true
+          | .active => loaded -- nothing to do
+          | .paused => j.reg.oneShot && s.due j.reg
+        some { s with cli := if refused then .idle else .replace { j with status := .active } }
     | .replace new => unload s (.save new s.disk)
     | .save new prev => some { s with disk := some new, cli := .load prev }
     | .load prev => some { s with plist := ok, loaded := ok, cli := if ok then .idle else .restore prev }

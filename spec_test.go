@@ -126,7 +126,7 @@ type lifecycleSim struct {
 	hold          string // while this file exists, the job's command does not end
 	plist, loaded bool
 	added         int
-	onUnload      func()
+	onAsk         func() // runs once, before the next Unload or Loaded
 	load          string // what happens to the next Load
 	how           string // how the current runner ends
 }
@@ -172,11 +172,15 @@ func (s *lifecycleSim) Load(string, []byte) error {
 	return nil
 }
 
-func (s *lifecycleSim) Unload(string) error {
-	if f := s.onUnload; f != nil {
-		s.onUnload = nil
+func (s *lifecycleSim) asked() {
+	if f := s.onAsk; f != nil {
+		s.onAsk = nil
 		f()
 	}
+}
+
+func (s *lifecycleSim) Unload(string) error {
+	s.asked()
 	s.plist, s.loaded = false, false
 	return nil
 }
@@ -190,7 +194,10 @@ func (s *lifecycleSim) Retire(string) error {
 	return nil
 }
 
-func (s *lifecycleSim) Loaded(string) bool { return s.loaded }
+func (s *lifecycleSim) Loaded(string) bool {
+	s.asked()
+	return s.loaded
+}
 
 func (s *lifecycleSim) Start(string) error {
 	if s.loaded {
@@ -246,11 +253,11 @@ func (s *lifecycleSim) do(line string) error {
 	w := strings.Fields(line)
 	race := func(how string) {
 		if how != "-" {
-			s.onUnload = func() { _ = s.tick(how) }
+			s.onAsk = func() { _ = s.tick(how) }
 		}
 	}
 	cli := func(args ...string) error {
-		defer func() { s.onUnload = nil }()
+		defer func() { s.onAsk = nil }()
 		return survive(func() error { return s.app.dispatch(args) })
 	}
 	s.load = "ok"
@@ -267,6 +274,7 @@ func (s *lifecycleSim) do(line string) error {
 		s.added++
 		return cli(args...)
 	case "resume":
+		race(w[2])
 		s.load = w[1]
 		return cli("resume", "j")
 	case "pause", "rm":
@@ -320,7 +328,7 @@ func randomLifecycleLine() string {
 	case 2:
 		return "add cron " + load() + " " + race()
 	case 3, 4:
-		return "resume " + load()
+		return "resume " + load() + " " + race()
 	case 5, 6:
 		return "pause " + race()
 	case 7:

@@ -360,6 +360,60 @@ func TestFailedReplacementDoesNotReviveCompletedJob(t *testing.T) {
 	}
 }
 
+// flakyLaunchd runs a hook in Loaded and fails the first Unload.
+type flakyLaunchd struct {
+	*fakeLaunchd
+	onLoaded  func()
+	unloadErr error
+}
+
+func (f *flakyLaunchd) Loaded(name string) bool {
+	if f.onLoaded != nil {
+		f.onLoaded()
+	}
+	return f.fakeLaunchd.Loaded(name)
+}
+
+func (f *flakyLaunchd) Unload(name string) error {
+	if err := f.unloadErr; err != nil {
+		f.unloadErr = nil
+		return err
+	}
+	return f.fakeLaunchd.Unload(name)
+}
+
+func TestResumeDoesNotReviveCompletedJob(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "once", "--at", "+2h", "--", "true")
+	job, _ := h.app.store.loadJob("once")
+	past := time.Now().Add(-time.Hour)
+	job.Schedule.At = &past
+	if err := h.app.store.saveJob(job); err != nil {
+		t.Fatal(err)
+	}
+	h.app.launchd = &flakyLaunchd{fakeLaunchd: h.launchd, onLoaded: func() {
+		if err := h.runner.Exec("once"); err != nil {
+			t.Error(err)
+		}
+	}}
+	if _, err := h.do("resume", "once"); err == nil {
+		t.Error("resume succeeded")
+	}
+	if job, _ := h.app.store.loadJob("once"); job.State != stateCompleted || h.launchd.Loaded("once") {
+		t.Errorf("state %s, loaded %v", job.State, h.launchd.Loaded("once"))
+	}
+}
+
+func TestReplacementRetriesSlowUnload(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "slow", "--every", "1h", "--", "true")
+	h.app.launchd = &flakyLaunchd{fakeLaunchd: h.launchd, unloadErr: errors.New("did not unload")}
+	h.must("add", "slow", "--every", "2h", "--", "true")
+	if job, _ := h.app.store.loadJob("slow"); job.Schedule.EverySeconds != 7200 || !h.launchd.Loaded("slow") {
+		t.Errorf("every %d, loaded %v", job.Schedule.EverySeconds, h.launchd.Loaded("slow"))
+	}
+}
+
 func TestClaudeJob(t *testing.T) {
 	h := newHarness(t)
 	args := filepath.Join(t.TempDir(), "args")

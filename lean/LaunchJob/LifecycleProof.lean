@@ -19,7 +19,8 @@ def RunnerOk (s : State) : Prop := match s.runner with
   | .running _ => ∃ d, s.disk = some d ∧ (d.reg.oneShot = true → d.status = .completed)
 
 def CliOk (s : State) : Prop := match s.cli with
-  | .idle | .pause | .remove => True
+  | .idle | .checkLoaded | .pause | .remove => True
+  | .reread loaded => loaded = false → s.loaded = false
   | .replace new => new.Good s ∧ new.status = .active ∧
       (s.loaded = true → ∀ j, s.disk = some j → j.reg ≠ new.reg)
   | .save new prev => s.loaded = false ∧ s.plist = false ∧ new.Good s ∧ new.status = .active ∧

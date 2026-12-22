@@ -90,7 +90,7 @@ The proofs are about a model of the Go code. `spec_test.go` checks that the two 
 
 ```sh
 (cd lean && lake build --wfail)   # needs elan, the Lean toolchain manager
-LAUNCHJOB_SPEC="$PWD/lean/.lake/build/bin/spec" go test -run MatchesSpec .
+LAUNCHJOB_SPEC="$PWD/lean/.lake/build/bin/spec" go test -count=1 -run MatchesSpec .   # -count=1: Go would cache the result
 ```
 
 launchd itself is assumed to behave as described at the top of `lean/LaunchJob/Lifecycle.lean`. Daylight saving, the displayed next run, and two commands changing the same job at once are not covered.
