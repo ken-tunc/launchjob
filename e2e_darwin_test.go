@@ -1,0 +1,98 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestE2E drives the built binary against the real launchd. It registers jobs
+// named e2e-* in ~/Library/LaunchAgents and removes them afterwards.
+func TestE2E(t *testing.T) {
+	if os.Getenv("LAUNCHJOB_E2E") == "" {
+		t.Skip("set LAUNCHJOB_E2E=1 to test against the real launchd")
+	}
+	dir := t.TempDir()
+	t.Setenv("LAUNCHJOB_HOME", filepath.Join(dir, "home"))
+	bin := filepath.Join(dir, "launchjob")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	do := func(args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command(bin, args...)
+		out, _ := cmd.CombinedOutput()
+		t.Logf("launchjob %q: exit %d\n%s", args, cmd.ProcessState.ExitCode(), out)
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+	expect := func(code int, text string, args ...string) {
+		t.Helper()
+		if out, got := do(args...); got != code || !strings.Contains(out, text) {
+			t.Errorf("%q: exit %d, want exit %d and %q", args, got, code, text)
+		}
+	}
+	add := func(name string, args ...string) {
+		t.Helper()
+		t.Cleanup(func() { _ = exec.Command(bin, "rm", name).Run() })
+		if out, code := do(append([]string{"add", name}, args...)...); code != 0 {
+			t.Fatalf("add failed: %s", out)
+		}
+	}
+
+	add("e2e-script", "--cron", "0 9 * * 1-5", "--cwd", dir, "--env", "WHO=world", "--notify", "always",
+		"--", "sh", "-c", `echo "hi $WHO from $USER"; echo "$PATH"`)
+	expect(0, "hi world from "+os.Getenv("USER"), "run", "e2e-script")
+	expect(0, os.Getenv("PATH"), "logs", "e2e-script")
+	expect(0, `"loaded": true`, "list", "--json")
+	if log, err := os.ReadFile(filepath.Join(dir, "home", "jobs", "e2e-script", "runner.log")); err != nil || len(log) > 0 {
+		t.Errorf("runner log: %v\n%s", err, log)
+	}
+	expect(0, "paused", "pause", "e2e-script")
+	expect(1, "not loaded", "run", "e2e-script")
+	expect(0, "active", "resume", "e2e-script")
+	expect(0, "hi world", "run", "e2e-script")
+
+	// Replacing a running job stops it and records why.
+	add("e2e-replace", "--every", "1h", "--notify", "never", "--", "sleep", "300")
+	expect(0, "running", "run", "e2e-replace", "--no-wait")
+	add("e2e-replace", "--every", "1h", "--notify", "never", "--", "sh", "-c", "exit 7")
+	expect(0, "interrupted", "status", "e2e-replace")
+	expect(7, "exit 7", "run", "e2e-replace")
+
+	add("e2e-timeout", "--every", "1h", "--timeout", "1s", "--notify", "never", "--", "sleep", "300")
+	expect(exitTimeout, "timed_out", "run", "e2e-timeout")
+
+	// Both schedule kinds fire on their own.
+	add("e2e-once", "--at", "+5s", "--notify", "never", "--", "echo", "fired")
+	add("e2e-every", "--every", "1m", "--notify", "never", "--", "echo", "tick")
+	for _, name := range []string{"e2e-once", "e2e-every"} {
+		deadline := time.Now().Add(3 * time.Minute)
+		for {
+			out, err := exec.Command(bin, "status", name, "--json").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var v jobView
+			if err := json.Unmarshal(out, &v); err != nil {
+				t.Fatal(err)
+			}
+			done := v.LastRun != nil && v.LastRun.Status == statusSucceeded && v.LastRun.Trigger == triggerSchedule
+			if done && (name != "e2e-once" || v.State == stateCompleted && !v.Loaded) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s did not fire: %s", name, out)
+			}
+			time.Sleep(time.Second)
+		}
+	}
+	expect(0, "fired", "logs", "e2e-once")
+	expect(0, "removed", "rm", "e2e-script")
+	if left, _ := filepath.Glob(os.Getenv("HOME") + "/Library/LaunchAgents/com.launchjob.e2e-script*"); len(left) > 0 {
+		t.Errorf("left behind: %q", left)
+	}
+}
