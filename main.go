@@ -386,6 +386,13 @@ func (a *App) register(job *Job) error {
 	if err := a.checkNotSelf(job.Name); err != nil {
 		return err
 	}
+	// Unload first: an old runner must not write to the new job's files. Try twice,
+	// because a job that unloads only after the first wait would stay unregistered.
+	if err := a.launchd.Unload(job.Name); err != nil && a.launchd.Unload(job.Name) != nil {
+		return err
+	}
+	// Read the previous job only now. A one-shot job may have completed while it
+	// was unloading, and putting back an older copy would run it twice.
 	previous, _ := a.store.loadJob(job.Name)
 	if err := a.activate(job); err != nil {
 		if previous == nil {
@@ -410,13 +417,10 @@ func (a *App) checkNotSelf(name string) error {
 	return nil
 }
 
+// activate saves and loads a job that is not loaded.
 func (a *App) activate(job *Job) error {
 	plist, err := buildPlist(job, a.executable, a.store.root, a.store.runnerLog(job.Name))
 	if err != nil {
-		return err
-	}
-	// Unload first: an old runner must not write to the new job's files.
-	if err := a.launchd.Unload(job.Name); err != nil {
 		return err
 	}
 	// A leftover manual request would make RunAtLoad run a one-shot job now.
@@ -463,7 +467,13 @@ func (a *App) resume(args []string) error {
 	if err != nil {
 		return err
 	}
-	if job.State == stateActive && a.launchd.Loaded(job.Name) {
+	// Read the job again after the check: a one-shot job may have completed and
+	// unloaded in between, and an older copy would run it twice.
+	loaded := a.launchd.Loaded(job.Name)
+	if job, err = a.store.loadJob(job.Name); err != nil {
+		return err
+	}
+	if job.State == stateActive && loaded {
 		return a.show(job)
 	}
 	if job.State == stateCompleted || job.State == statePaused && job.Schedule.due(time.Now()) {

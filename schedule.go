@@ -145,11 +145,11 @@ func (f cronField) parse(s string) ([]int, error) {
 		rng, stepText, hasStep := strings.Cut(item, "/")
 		step := 1
 		if hasStep {
-			n, err := strconv.Atoi(stepText)
+			n, err := strconv.ParseUint(stepText, 10, 16) // no sign
 			if err != nil || n < 1 {
 				return nil, bad()
 			}
-			step = n
+			step = int(n)
 		}
 		lo, hi := f.min, f.max
 		if f.max == 7 {
@@ -200,7 +200,8 @@ func (f cronField) value(s string) (int, bool) {
 	if i := slices.Index(f.names, s); i >= 0 {
 		return f.min + i, true
 	}
-	n, err := strconv.Atoi(s)
+	u, err := strconv.ParseUint(s, 10, 16) // no sign
+	n := int(u)
 	return n, err == nil && n >= f.min && n <= f.max
 }
 

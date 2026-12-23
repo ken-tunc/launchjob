@@ -78,3 +78,20 @@ LAUNCHJOB_E2E=1 go test ./...   # macOS only; registers e2e-* jobs in the real l
 ```
 
 GitHub Actions are locked in `.github/workflows/actions.lock`. After changing a `uses:` line, run `gh actions-lock` ([gh-actions-lock](https://github.com/github/gh-actions-lock)) and commit the result; CI checks it.
+
+### Specification in Lean
+
+`lean/` holds a [Lean](https://lean-lang.org) specification of the parts where a mistake would be easy to miss. It proves that:
+
+- **Cron:** for every accepted `--cron` expression, the launchd entries match exactly the times that cron would.
+- **One-shot jobs:** an `--at` job starts on schedule at most once, even if the runner, the CLI or the Mac stops at any point, or launchd refuses a replacement.
+- **Paused jobs:** a paused job is not loaded, has no runner, and does not come back at login.
+
+The proofs are about a model of the Go code. `spec_test.go` checks that the two agree on random cron expressions and random sequences of commands, crashes and reboots:
+
+```sh
+(cd lean && lake build --wfail)   # needs elan, the Lean toolchain manager
+LAUNCHJOB_SPEC="$PWD/lean/.lake/build/bin/spec" go test -count=1 -run MatchesSpec .   # -count=1: Go would cache the result
+```
+
+launchd itself is assumed to behave as described at the top of `lean/LaunchJob/Lifecycle.lean`. Daylight saving, the displayed next run, and two commands changing the same job at once are not covered.
