@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -510,4 +512,58 @@ func TestUUIDs(t *testing.T) {
 	if len(varies[0]) != 16 || len(varies[1]) != 4 {
 		t.Errorf("random bits are fixed: %v", varies)
 	}
+}
+
+func TestShellQuoteMakesOneWord(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Paths cannot contain NUL.
+		want := strings.ReplaceAll(rapid.OneOf(rapid.String(), rapid.StringMatching(`[ '"\\$*;&|~\n-]*`)).Draw(t, "text"), "\x00", "")
+		out, err := exec.Command("/bin/sh", "-c", "printf '[%s]' "+shellQuote(want)).Output()
+		if got := string(out); err != nil || got != "["+want+"]" {
+			t.Fatalf("got %q, want %q: %v", got, want, err)
+		}
+	})
+}
+
+// latestRun and prune take the order of run IDs for the order of the runs.
+func TestNewRunsSortLast(t *testing.T) {
+	root := t.TempDir()
+	rapid.Check(t, func(t *rapid.T) {
+		dir, err := os.MkdirTemp(root, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := &Store{dir}
+		started := time.Now().UTC().Truncate(time.Millisecond)
+		// The clock may have been ahead or behind when these runs started.
+		names := []string{}
+		future := false
+		for _, ms := range rapid.SliceOfN(rapid.Int64Range(-1e10, 1e10), 0, 5).Draw(t, "earlier runs") {
+			names = append(names, started.Add(time.Duration(ms)*time.Millisecond).Format(runIDFormat))
+			future = future || ms >= 0
+		}
+		if rapid.Bool().Draw(t, "opened in Finder") {
+			names = append(names, ".DS_Store")
+		}
+		for _, name := range names {
+			if err := os.MkdirAll(store.runDir("j", name), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 3 {
+			id, lock, err := store.createRun("j")
+			if err != nil {
+				t.Fatal(err)
+			}
+			lock.Close()
+			if len(names) > 0 && id <= slices.Max(names) {
+				t.Fatalf("%s does not sort after %q", id, names)
+			}
+			names = append(names, id)
+			at, err := time.Parse(runIDFormat, id)
+			if err != nil || at.Before(started) || !future && at.After(time.Now().Add(time.Second)) {
+				t.Fatalf("%s was started at %s (%v)", id, started, err)
+			}
+		}
+	})
 }

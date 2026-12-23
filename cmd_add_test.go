@@ -91,6 +91,8 @@ func TestJobExplainsWhatIsWrong(t *testing.T) {
 		{"--every 1h --claude=", "needs a prompt", true},
 		{"--every 1h --claude hi --max-turns 0", "must be positive", true},
 		{"--every 1h --claude hi --max-budget-usd -1", "must be positive", true},
+		{"--every 1h --claude hi --max-budget-usd 0", "must be positive", true},
+		{"--every 1h --claude hi --max-budget-usd NaN", "must be positive", true},
 		{"--every 1h --claude hi --allow-tools ,", "--allow-tools is empty", true},
 		{"--every 1h --notify sometimes -- true", "--notify must be", true},
 	} {
