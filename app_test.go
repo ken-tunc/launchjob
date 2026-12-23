@@ -515,6 +515,29 @@ func TestClaudeVerboseOutput(t *testing.T) {
 	}
 }
 
+func TestUnrestrictedKeepsConfigDir(t *testing.T) {
+	h := newHarness(t)
+	fakeClaude(t, "true")
+	t.Setenv(configDirEnv, "/current")
+	for _, c := range []struct {
+		flags []string
+		want  string
+	}{
+		{nil, ""},
+		{[]string{"--unrestricted"}, "/current"},
+		{[]string{"--unrestricted", "--env", configDirEnv + "=/given"}, "/given"},
+	} {
+		h.must(append([]string{"add", "j", "--every", "1h", "--claude", "hi"}, c.flags...)...)
+		job, err := h.app.store.loadJob("j")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := job.Env[configDirEnv]; got != c.want {
+			t.Errorf("%q saved %q, want %q", c.flags, got, c.want)
+		}
+	}
+}
+
 func TestEnvValuesAreHidden(t *testing.T) {
 	h := newHarness(t)
 	out := h.must("add", "j", "--every", "1h", "--json", "--env", "TOKEN=secret", "--", "sh", "-c", `echo "$TOKEN"`)
@@ -717,10 +740,12 @@ func TestAddRejects(t *testing.T) {
 		"add j --every 1h",
 		"add j --every 1h --claude hi -- true",
 		"add j --every 1h --model opus -- true",
+		"add j --every 1h --unrestricted -- true",
 		"add j --every 1h --notify sometimes -- true",
 		"add j --every 1h --cwd /nonexistent -- true",
 		"add j --every 1h -- no-such-command",
 		"add j --every 1h --claude hi --allow-tools ,",
+		"add j --every 1h --claude hi --unrestricted --allow-tools ,",
 		"add j --every 1h --claude hi --max-turns 0",
 		"add j --every 1h --claude hi --max-budget-usd -1",
 		"add j --every 1h --claude hi --max-budget-usd 0",

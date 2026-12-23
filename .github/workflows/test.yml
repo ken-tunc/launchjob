@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-latest # launchd is only available on macOS
+    runs-on: macos-26-intel # launchd is only available on macOS; arm64 runners are often out of capacity
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1

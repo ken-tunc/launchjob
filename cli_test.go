@@ -103,6 +103,10 @@ func TestStatusText(t *testing.T) {
 	h.contains(out, "claude:   look\n", "tools:    read-only\n", "limits:   50 turns\n", " 09:00 ", "skipped")
 	h.must("add", "agent", "--cron", "0 9 * * *", "--claude", "look", "--allow-tools", "Read,Edit", "--max-turns", "1", "--max-budget-usd", "1.5")
 	h.contains(h.must("status", "agent"), "tools:    Read, Edit\n", "limits:   1 turns, $1.5\n")
+	h.must("add", "agent", "--cron", "0 9 * * *", "--claude", "look", "--unrestricted")
+	h.contains(h.must("status", "agent"), "tools:    from settings files\n")
+	h.must("add", "agent", "--cron", "0 9 * * *", "--claude", "look", "--unrestricted", "--allow-tools", "Read,Edit")
+	h.contains(h.must("status", "agent"), "tools:    from settings files, Read, Edit\n")
 }
 
 func TestJobMissingFromLaunchd(t *testing.T) {
