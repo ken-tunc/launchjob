@@ -150,6 +150,9 @@ func (a *App) show(job *Job) error {
 		if len(c.AllowTools) > 0 {
 			tools = strings.Join(c.AllowTools, ", ")
 		}
+		if c.Unrestricted {
+			tools = strings.Join(append([]string{"from settings files"}, c.AllowTools...), ", ")
+		}
 		row("claude", "%s", c.Prompt)
 		row("tools", "%s", tools)
 		limit := fmt.Sprintf("%d turns", c.MaxTurns)

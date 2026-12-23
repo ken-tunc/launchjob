@@ -318,10 +318,11 @@ func TestAddReadsFlagsInAnyOrder(t *testing.T) {
 		timeout := rapid.IntRange(0, 100_000).Draw(t, "timeout")
 		turns := rapid.IntRange(1, 1000).Draw(t, "turns")
 		budget := float64(rapid.IntRange(0, 10_000).Draw(t, "cents")) / 100
+		unrestricted := rapid.Bool().Draw(t, "unrestricted")
 		value, prompt := rapid.String().Draw(t, "env"), "-p"+printable.Draw(t, "prompt")
 		want := Job{Name: "j", State: stateActive, Schedule: Schedule{EverySeconds: every}, Cwd: cwd,
 			TimeoutSeconds: timeout, Notify: notifyFailure,
-			Claude: &ClaudeOptions{Prompt: prompt, AllowTools: []string{"Read"}, MaxTurns: turns, MaxBudgetUSD: budget, Model: "opus"}}
+			Claude: &ClaudeOptions{Prompt: prompt, AllowTools: []string{"Read"}, Unrestricted: unrestricted, MaxTurns: turns, MaxBudgetUSD: budget, Model: "opus"}}
 		words := rapid.Permutation([][]string{
 			{"j"},
 			{"--every", fmt.Sprintf("%ds", every)},
@@ -331,6 +332,7 @@ func TestAddReadsFlagsInAnyOrder(t *testing.T) {
 			{"--notify", notifyFailure},
 			{"--claude", prompt},
 			{"--allow-tools", "Read"},
+			{fmt.Sprintf("--unrestricted=%v", unrestricted)},
 			{"--max-turns", strconv.Itoa(turns)},
 			{"--max-budget-usd", fmt.Sprint(budget)},
 			{"--model=opus"},
@@ -348,6 +350,7 @@ func TestAddReadsFlagsInAnyOrder(t *testing.T) {
 }
 
 // An agent gets the tools it was allowed and nothing else, whatever the prompt.
+// An unrestricted one also gets what the settings files allow.
 func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 	names := []string{"Read", "Edit", "Bash", "WebFetch", "mcp__github__get_issue"}
 	rule := rapid.Custom(func(t *rapid.T) string {
@@ -366,7 +369,7 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 		separator := rapid.SampledFrom([]string{",", ", ", " ,, "}).Draw(t, "separator")
 		c := ClaudeOptions{AllowTools: splitTools(strings.Join(rules, separator)), Prompt: rapid.String().Draw(t, "prompt"),
 			MaxTurns: rapid.IntRange(1, 1000).Draw(t, "turns"), MaxBudgetUSD: float64(rapid.IntRange(0, 500).Draw(t, "cents")) / 100,
-			Model: rapid.SampledFrom([]string{"", "opus"}).Draw(t, "model")}
+			Model: rapid.SampledFrom([]string{"", "opus"}).Draw(t, "model"), Unrestricted: rapid.Bool().Draw(t, "unrestricted")}
 		if !slices.Equal(c.AllowTools, rules) {
 			t.Fatalf("split into %q", c.AllowTools)
 		}
@@ -376,7 +379,19 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 			t.Fatalf("the prompt is not last: %q", all)
 		}
 		args := all[:end]
-		allowed := args[slices.Index(args, "--allowedTools")+1:]
+		var allowed []string
+		if i := slices.Index(args, "--allowedTools"); i >= 0 {
+			allowed = args[i+1:]
+		}
+		if mode, _ := flag(args, "--permission-mode"); mode != "dontAsk" {
+			t.Fatalf("--permission-mode %q", mode)
+		}
+		if prompts, _ := flag(args, "--permission-prompts"); prompts != "none" {
+			t.Fatalf("--permission-prompts %q", prompts)
+		}
+		if slices.Contains(args, "--restricted") == c.Unrestricted {
+			t.Fatalf("unrestricted: %v, but got %q", c.Unrestricted, args)
+		}
 
 		wantAllowed, wantTools, mcp := rules, map[string]bool{}, false
 		if len(rules) == 0 {
@@ -389,17 +404,21 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 				wantTools[tool] = true
 			}
 		}
-		tools, _ := flag(args, "--tools")
+		tools, limitsTools := flag(args, "--tools")
 		gotTools := map[string]bool{}
 		for _, tool := range strings.Split(tools, ",") {
 			if tool != "" {
 				gotTools[tool] = true
 			}
 		}
-		if !slices.Equal(allowed, wantAllowed) || !maps.Equal(gotTools, wantTools) {
+		strictMCP := slices.Contains(args, "--strict-mcp-config")
+		if c.Unrestricted {
+			if !slices.Equal(allowed, rules) || limitsTools || strictMCP {
+				t.Fatalf("the settings files are overridden: %q", args)
+			}
+		} else if !slices.Equal(allowed, wantAllowed) || !maps.Equal(gotTools, wantTools) {
 			t.Fatalf("allowed %q, tools %q", allowed, tools)
-		}
-		if slices.Contains(args, "--strict-mcp-config") == mcp {
+		} else if strictMCP == mcp {
 			t.Fatalf("MCP allowed: %v, but got %q", mcp, args)
 		}
 		if turns, _ := flag(args, "--max-turns"); turns != strconv.Itoa(c.MaxTurns) {
