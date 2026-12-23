@@ -723,6 +723,8 @@ func TestAddRejects(t *testing.T) {
 		"add j --every 1h --claude hi --allow-tools ,",
 		"add j --every 1h --claude hi --max-turns 0",
 		"add j --every 1h --claude hi --max-budget-usd -1",
+		"add j --every 1h --claude hi --max-budget-usd 0",
+		"add j --every 1h --claude hi --max-budget-usd NaN",
 		"add j --every 1h --env novalue -- true",
 		"add j --every 1h --env =x -- true",
 		"add j --every 1h --timeout -1s -- true",

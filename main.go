@@ -300,7 +300,8 @@ func (a *App) add(args []string) error {
 		if strings.TrimSpace(*prompt) == "" {
 			return usagef("--claude needs a prompt")
 		}
-		if *maxTurns < 1 || *maxBudget < 0 {
+		// Without the flag the budget is 0, which means no limit. NaN is not > 0.
+		if *maxTurns < 1 || set["max-budget-usd"] && !(*maxBudget > 0) {
 			return usagef("--max-turns and --max-budget-usd must be positive")
 		}
 		path, err := resolveCommand("claude", job.Cwd)

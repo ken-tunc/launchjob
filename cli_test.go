@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -349,5 +350,75 @@ func TestRunNoWaitReturnsWhileRunning(t *testing.T) {
 	h.contains(out.String(), "running")
 	if r := h.latest("j"); r.Status != statusSucceeded {
 		t.Errorf("run: %+v", r)
+	}
+}
+
+// launchd can stop the runner after the command of a manual run has ended, while the
+// notification is sent. The one-shot job must stay active, to run at the next login.
+func TestStopAfterManualRunKeepsTheOneShot(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "once", "--at", "+2h", "--notify", "always", "--", "true")
+	job, err := h.app.store.loadJob("once")
+	if err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Minute)
+	job.Schedule.At = &past
+	if err := h.app.store.saveJob(job); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(h.app.store.requestFile("once"), []byte("request")); err != nil {
+		t.Fatal(err)
+	}
+	h.runner.notify = func(string, string) error {
+		select {
+		case h.runner.stop <- syscall.SIGTERM:
+		default:
+		}
+		return nil
+	}
+	if err := h.runner.Exec("once"); err != nil {
+		t.Fatal(err)
+	}
+	if job, err = h.app.store.loadJob("once"); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := h.app.store.runs("once", 0)
+	if err != nil || len(runs) != 1 || job.State != stateActive {
+		t.Errorf("%d runs, %v, state %s", len(runs), err, job.State)
+	}
+}
+
+func TestResultQuotesTheDirectory(t *testing.T) {
+	h := newHarness(t)
+	fakeClaude(t, `echo '{"subtype":"success","result":"hi"}'`)
+	dir := filepath.Join(t.TempDir(), "it's my $HOME")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.must("add", "agent", "--every", "1h", "--cwd", dir, "--claude", "look")
+	h.must("run", "agent")
+	_, hint, _ := strings.Cut(h.must("result", "agent"), "continue with: ")
+	cd, _, _ := strings.Cut(hint, " && ")
+	out, err := exec.Command("/bin/sh", "-c", cd+" && pwd").Output()
+	if err != nil || strings.TrimSpace(string(out)) != dir {
+		t.Errorf("%s: went to %q, %v", cd, out, err)
+	}
+}
+
+// Run IDs sort by age, also when the clock was set back since the last run. Otherwise
+// the new run would be the first one to prune, and `run` would never find it.
+func TestRunAfterTheClockWasSetBack(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "echo", "hi")
+	for i := range keepRuns {
+		id := time.Now().Add(time.Hour + time.Duration(i)*time.Second).UTC().Format(runIDFormat)
+		if err := h.app.store.saveRun("j", &Run{ID: id, Status: statusSucceeded}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.contains(h.must("run", "j"), "hi")
+	if r := h.latest("j"); r.Trigger != triggerManual {
+		t.Errorf("latest run: %+v", r)
 	}
 }

@@ -43,7 +43,9 @@ func (r *Runner) Exec(name string) error {
 	}
 	if id := r.takeRequest(name); id != "" {
 		interrupted, err := r.execute(job, triggerManual, id)
-		if interrupted || !job.Schedule.due(time.Now()) {
+		// A signal can also arrive after the command ended, such as during the
+		// notification. Starting now would only use up a one-shot job.
+		if interrupted || len(r.stop) > 0 || !job.Schedule.due(time.Now()) {
 			return err
 		}
 		// launchd drops a one-shot time that passes during a manual run, so

@@ -317,7 +317,7 @@ func TestAddReadsFlagsInAnyOrder(t *testing.T) {
 		every := rapid.IntRange(60, 1_000_000).Draw(t, "every")
 		timeout := rapid.IntRange(0, 100_000).Draw(t, "timeout")
 		turns := rapid.IntRange(1, 1000).Draw(t, "turns")
-		budget := float64(rapid.IntRange(0, 10_000).Draw(t, "cents")) / 100
+		budget := float64(rapid.IntRange(1, 10_000).Draw(t, "cents")) / 100
 		value, prompt := rapid.String().Draw(t, "env"), "-p"+printable.Draw(t, "prompt")
 		want := Job{Name: "j", State: stateActive, Schedule: Schedule{EverySeconds: every}, Cwd: cwd,
 			TimeoutSeconds: timeout, Notify: notifyFailure,

@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// runIDFormat makes run IDs sort by time.
+const runIDFormat = "20060102T150405.000Z"
+
 // keepRuns is how many runs are kept per job.
 const keepRuns = 50
 
@@ -136,15 +139,27 @@ func (s *Store) createRun(name string) (id string, lock *os.File, err error) {
 		return "", nil, err
 	}
 	for {
-		id = time.Now().UTC().Format("20060102T150405.000Z")
+		ids, err := s.runIDs(name)
+		if err != nil {
+			return "", nil, err
+		}
+		at := time.Now().UTC()
+		// IDs must sort by age, also when the clock was set back.
+		if len(ids) > 0 {
+			// A name that is not a run ID gives the zero time, which changes nothing.
+			if last, _ := time.Parse(runIDFormat, ids[0]); !at.After(last) {
+				at = last.Add(time.Millisecond)
+			}
+		}
+		id = at.Format(runIDFormat)
 		err = os.Mkdir(s.runDir(name, id), 0o700)
-		if !errors.Is(err, fs.ErrExist) {
+		if err == nil {
 			break
 		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", nil, err
+		}
 		time.Sleep(time.Millisecond)
-	}
-	if err != nil {
-		return "", nil, err
 	}
 	lock, err = os.OpenFile(filepath.Join(s.runDir(name, id), "lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
