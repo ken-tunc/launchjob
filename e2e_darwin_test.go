@@ -19,7 +19,15 @@ func TestE2E(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("LAUNCHJOB_HOME", filepath.Join(dir, "home"))
 	bin := filepath.Join(dir, "launchjob")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+	build := []string{"build", "-o", bin}
+	// "go test -cover" sets GOCOVERDIR to a temporary directory of its own, so
+	// this has another name. launchd needs GOCOVERDIR too, or the runner logs a
+	// warning.
+	if coverDir := os.Getenv("LAUNCHJOB_COVERDIR"); coverDir != "" {
+		t.Setenv("GOCOVERDIR", coverDir)
+		build = append(build, "-covermode=atomic")
+	}
+	if out, err := exec.Command("go", append(build, ".")...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	do := func(args ...string) (string, int) {

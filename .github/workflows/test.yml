@@ -9,6 +9,8 @@ jobs:
   test:
     runs-on: macos-26-intel # launchd is only available on macOS; arm64 runners are often out of capacity
     timeout-minutes: 15
+    outputs:
+      coverage: ${{ steps.coverage.outputs.report }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.1.0
@@ -17,9 +19,71 @@ jobs:
           cache: false # one small test dependency
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test -race -v ./...
+      # The binary that the end-to-end test builds writes its coverage to
+      # LAUNCHJOB_COVERDIR, also when launchd starts it.
+      - run: |
+          mkdir "$LAUNCHJOB_COVERDIR"
+          launchctl setenv GOCOVERDIR "$LAUNCHJOB_COVERDIR"
+          go test -race -v -covermode=atomic ./... -args -test.gocoverdir="$LAUNCHJOB_COVERDIR"
         env:
           LAUNCHJOB_E2E: "1"
+          LAUNCHJOB_COVERDIR: ${{ runner.temp }}/coverage
+      - id: coverage
+        run: |
+          go tool covdata textfmt -i="$RUNNER_TEMP/coverage" -o=coverage.out
+          awk '
+            NR > 1 { # file:range statements count; a range is listed once per binary
+              statements[$1] = $2
+              if ($3 > 0) hit[$1] = 1
+            }
+            function row(name, covered, all) {
+              return sprintf("| %s | %.1f%% | %d / %d |", name, all ? 100 * covered / all : 100, covered, all)
+            }
+            END {
+              for (range in statements) {
+                file = range
+                sub(/:.*/, "", file)
+                sub(/.*\//, "", file)
+                all[file] += statements[range]
+                total += statements[range]
+                if (range in hit) {
+                  covered[file] += statements[range]
+                  totalCovered += statements[range]
+                }
+              }
+              print "| File | Coverage | Statements |\n| --- | ---: | ---: |"
+              print row("**Total**", totalCovered, total)
+              fflush() # sort writes to the same file
+              for (file in all) print row("`" file "`", covered[file], all[file]) | "sort"
+            }
+          ' coverage.out > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          { echo 'report<<END_OF_REPORT'; cat report.md; echo END_OF_REPORT; } >> "$GITHUB_OUTPUT"
+  # Separate from the tests, so that the code under test never gets the write token.
+  coverage-comment:
+    needs: test
+    # The token is read-only for pull requests from forks.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - run: |
+          # An older run can finish last, or be started again.
+          head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+          if [ "$head" != "$SHA" ]; then
+            echo "$SHA is no longer the head of the pull request"
+            exit 0
+          fi
+          printf '### Test coverage\n\n%s\n\nFor %s, including the end-to-end test on macOS.\n' "$REPORT" "$SHA" |
+            gh pr comment "$PR" --edit-last --create-if-none --body-file -
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          REPORT: ${{ needs.test.outputs.coverage }}
   spec:
     runs-on: ubuntu-latest
     timeout-minutes: 15
