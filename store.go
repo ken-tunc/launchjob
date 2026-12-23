@@ -1,0 +1,296 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"syscall"
+	"time"
+)
+
+// keepRuns is how many runs are kept per job.
+const keepRuns = 50
+
+const (
+	stateActive    = "active"
+	statePaused    = "paused"
+	stateCompleted = "completed" // a one-shot job that has run
+
+	statusRunning     = "running"
+	statusSucceeded   = "succeeded"
+	statusFailed      = "failed"
+	statusTimedOut    = "timed_out"
+	statusInterrupted = "interrupted" // stopped from outside, or the Mac went down
+
+	triggerSchedule = "schedule"
+	triggerManual   = "manual"
+)
+
+// Job is the registration, stored as job.json. The plist is derived from it.
+type Job struct {
+	Name           string            `json:"name"`
+	State          string            `json:"state"`
+	Schedule       Schedule          `json:"schedule"`
+	Command        []string          `json:"command,omitempty"`
+	Claude         *ClaudeOptions    `json:"claude,omitempty"`
+	Cwd            string            `json:"cwd"`
+	Env            map[string]string `json:"env,omitempty"`
+	TimeoutSeconds int               `json:"timeout_seconds"` // 0 means no limit
+	Notify         string            `json:"notify"`
+	CreatedAt      time.Time         `json:"created_at"`
+}
+
+// Run is one execution, stored as runs/<id>/run.json.
+type Run struct {
+	ID              string     `json:"id"`
+	Trigger         string     `json:"trigger"`
+	RequestID       string     `json:"request_id,omitempty"`
+	Status          string     `json:"status"`
+	StartedAt       time.Time  `json:"started_at"`
+	FinishedAt      *time.Time `json:"finished_at,omitempty"`
+	DurationSeconds float64    `json:"duration_seconds,omitempty"`
+	ExitCode        *int       `json:"exit_code,omitempty"`
+	Error           string     `json:"error,omitempty"`
+	Claude          *ClaudeRun `json:"claude,omitempty"`
+}
+
+var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+func checkName(name string) error {
+	if !nameRE.MatchString(name) {
+		return fmt.Errorf("invalid job name %q: use lowercase letters, digits, - and _ (up to 64)", name)
+	}
+	return nil
+}
+
+// Store is the on-disk state under ~/.launchjob.
+type Store struct{ root string }
+
+func openStore() (*Store, error) {
+	root := os.Getenv("LAUNCHJOB_HOME")
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		root = filepath.Join(home, ".launchjob")
+	}
+	root, err := filepath.Abs(root)
+	return &Store{root}, err
+}
+
+func (s *Store) jobDir(name string) string  { return filepath.Join(s.root, "jobs", name) }
+func (s *Store) jobFile(name string) string { return filepath.Join(s.jobDir(name), "job.json") }
+func (s *Store) runnerLog(name string) string {
+	return filepath.Join(s.jobDir(name), "runner.log")
+}
+func (s *Store) runDir(name, id string) string {
+	return filepath.Join(s.jobDir(name), "runs", id)
+}
+func (s *Store) requestFile(name string) string {
+	return filepath.Join(s.jobDir(name), "run-request")
+}
+
+func (s *Store) loadJob(name string) (*Job, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	var j Job
+	err := readJSON(s.jobFile(name), &j)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("no job named %q (see `launchjob list`)", name)
+	}
+	return &j, err
+}
+
+func (s *Store) saveJob(j *Job) error { return writeJSON(s.jobFile(j.Name), j) }
+
+func (s *Store) jobs() ([]*Job, error) {
+	entries, err := os.ReadDir(filepath.Join(s.root, "jobs"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var out []*Job
+	for _, e := range entries {
+		if _, err := os.Stat(s.jobFile(e.Name())); err != nil {
+			continue
+		}
+		j, err := s.loadJob(e.Name())
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, nil
+}
+
+// createRun makes the run directory and locks it. The lock lives as long as the
+// runner process, which is how readers tell a live run from an abandoned one.
+func (s *Store) createRun(name string) (id string, lock *os.File, err error) {
+	if err := os.MkdirAll(filepath.Join(s.jobDir(name), "runs"), 0o700); err != nil {
+		return "", nil, err
+	}
+	for {
+		id = time.Now().UTC().Format("20060102T150405.000Z")
+		err = os.Mkdir(s.runDir(name, id), 0o700)
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	lock, err = os.OpenFile(filepath.Join(s.runDir(name, id), "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return "", nil, err
+	}
+	return id, lock, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+}
+
+// runnerAlive reports whether the runner of a run still exists. It outlives the
+// run itself for as long as the notification takes.
+func (s *Store) runnerAlive(name, id string) bool {
+	return locked(filepath.Join(s.runDir(name, id), "lock"))
+}
+
+func (s *Store) saveRun(name string, r *Run) error {
+	return writeJSON(filepath.Join(s.runDir(name, r.ID), "run.json"), r)
+}
+
+func (s *Store) loadRun(name, id string) (*Run, error) {
+	if id != filepath.Base(id) || id == ".." || id == "." {
+		return nil, fmt.Errorf("invalid run id %q", id)
+	}
+	var r Run
+	file := filepath.Join(s.runDir(name, id), "run.json")
+	err := readJSON(file, &r)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("job %q has no run %q", name, id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if r.Status == statusRunning && !s.runnerAlive(name, id) {
+		// The runner may have finished between the read and the lock check.
+		if err := readJSON(file, &r); err != nil {
+			return nil, err
+		}
+		if r.Status == statusRunning {
+			r.Status = statusInterrupted
+			r.Error = "the runner stopped without recording a result (crash, forced kill or power loss)"
+		}
+	}
+	return &r, nil
+}
+
+// runs returns up to limit runs, newest first. A limit of 0 returns all.
+func (s *Store) runs(name string, limit int) ([]*Run, error) {
+	ids, err := s.runIDs(name)
+	if err != nil {
+		return nil, err
+	}
+	var out []*Run
+	for _, id := range ids {
+		if limit > 0 && len(out) == limit {
+			break
+		}
+		if _, err := os.Stat(filepath.Join(s.runDir(name, id), "run.json")); err != nil {
+			continue // being created or pruned
+		}
+		r, err := s.loadRun(name, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (s *Store) latestRun(name string) (*Run, error) {
+	runs, err := s.runs(name, 1)
+	if err != nil || len(runs) == 0 {
+		return nil, err
+	}
+	return runs[0], nil
+}
+
+func (s *Store) runIDs(name string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(s.jobDir(name), "runs"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range entries {
+		ids = append(ids, e.Name())
+	}
+	slices.Reverse(ids)
+	return ids, nil
+}
+
+func (s *Store) prune(name string) error {
+	ids, err := s.runIDs(name)
+	if err != nil {
+		return err
+	}
+	for i, id := range ids {
+		if i >= keepRuns {
+			err = errors.Join(err, os.RemoveAll(s.runDir(name, id)))
+		}
+	}
+	return err
+}
+
+func locked(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil
+}
+
+func readJSON(path string, v any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(path, append(b, '\n'))
+}
+
+// writeFile replaces path atomically. Files are private because prompts and
+// environment values may be sensitive.
+func writeFile(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*") // mode 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync() // so that a power loss cannot leave an empty file behind
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
