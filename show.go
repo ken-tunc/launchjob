@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,8 +10,6 @@ import (
 	"text/tabwriter"
 	"time"
 )
-
-const defaultLogLines = 200
 
 type jobView struct {
 	*Job
@@ -79,49 +76,6 @@ func (r *Run) summary() string {
 		s += fmt.Sprintf(" (exit %d)", *r.ExitCode)
 	}
 	return s
-}
-
-func (a *App) list(args []string) error {
-	if _, err := a.parse(newFlags("list"), args); err != nil {
-		return err
-	}
-	jobs, err := a.store.jobs()
-	if err != nil {
-		return err
-	}
-	views := []*jobView{}
-	for _, j := range jobs {
-		v, err := a.view(j)
-		if err != nil {
-			return err
-		}
-		views = append(views, v)
-	}
-	if a.json {
-		return a.printJSON(views)
-	}
-	if len(views) == 0 {
-		fmt.Fprintln(a.out, "no jobs")
-		return nil
-	}
-	w := tabwriter.NewWriter(a.out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSTATE\tSCHEDULE\tNEXT\tLAST")
-	for _, v := range views {
-		state := v.State
-		if state == stateActive && !v.Loaded {
-			state = "not loaded"
-		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", v.Name, state, v.ScheduleText, formatTime(v.NextRun), v.LastRun.summary())
-	}
-	return w.Flush()
-}
-
-func (a *App) status(args []string) error {
-	job, err := a.parseJob(newFlags("status"), args)
-	if err != nil {
-		return err
-	}
-	return a.show(job)
 }
 
 func (a *App) show(job *Job) error {
@@ -196,21 +150,6 @@ func (a *App) pickRun(name, id string) (*Run, error) {
 	return r, err
 }
 
-func (a *App) logs(args []string) error {
-	fs := newFlags("logs")
-	id := fs.String("run", "", "")
-	lines := fs.Int("lines", defaultLogLines, "")
-	job, err := a.parseJob(fs, args)
-	if err != nil {
-		return err
-	}
-	r, err := a.pickRun(job.Name, *id)
-	if err != nil {
-		return err
-	}
-	return a.showOutput(job, r, *lines)
-}
-
 // showOutput prints a run with its output. A lines value of 0 prints it all.
 func (a *App) showOutput(job *Job, r *Run, lines int) error {
 	var text [3]string
@@ -266,44 +205,4 @@ func tail(s string, lines int) string {
 		}
 	}
 	return s
-}
-
-func (a *App) result(args []string) error {
-	fs := newFlags("result")
-	id := fs.String("run", "", "")
-	job, err := a.parseJob(fs, args)
-	if err != nil {
-		return err
-	}
-	if job.Claude == nil {
-		return fmt.Errorf("job %q is not a --claude job; use `launchjob logs %s`", job.Name, job.Name)
-	}
-	r, err := a.pickRun(job.Name, *id)
-	if err != nil {
-		return err
-	}
-	if r.Status == statusRunning {
-		return fmt.Errorf("run %s is still running; --run reads an earlier one", r.ID)
-	}
-	b, err := os.ReadFile(filepath.Join(a.store.runDir(job.Name, r.ID), "result.md"))
-	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("run %s has no result: %s (%s)", r.ID, r.Status, r.Error)
-	}
-	if err != nil {
-		return err
-	}
-	if a.json {
-		return a.printJSON(struct {
-			*Run
-			Result string `json:"result"`
-		}{r, string(b)})
-	}
-	if _, err := io.WriteString(a.out, string(b)); err != nil {
-		return err
-	}
-	if r.Claude != nil {
-		fmt.Fprintf(a.out, "\n(%s; continue with: cd %s && claude --resume %s)\n",
-			r.StartedAt.Local().Format("2006-01-02 15:04"), job.Cwd, r.Claude.SessionID)
-	}
-	return nil
 }
