@@ -51,6 +51,9 @@ Options:
 Options for --claude:
   --allow-tools LIST     comma-separated tools or rules, such as
                          "Read,Edit,Bash(git commit *)" (default: read-only)
+  --unrestricted         use your and the project's Claude Code settings files:
+                         allow rules, hooks, env and MCP servers (default:
+                         ignore them); only for a --cwd you trust
   --max-turns N          default 50
   --max-budget-usd N     stop at this estimated cost
   --model NAME
@@ -68,6 +71,9 @@ const (
 	// jobEnvName and runEnvName tell a job its own name and run.
 	jobEnvName = "LAUNCHJOB_JOB"
 	runEnvName = "LAUNCHJOB_RUN_ID"
+
+	// configDirEnv moves Claude Code's settings away from ~/.claude.
+	configDirEnv = "CLAUDE_CONFIG_DIR"
 
 	recentRuns = 10
 
@@ -247,6 +253,7 @@ func (a *App) add(args []string) error {
 	notify := fs.String("notify", "", "")
 	prompt := fs.String("claude", "", "")
 	allowTools := fs.String("allow-tools", "", "")
+	unrestricted := fs.Bool("unrestricted", false, "")
 	maxTurns := fs.Int("max-turns", defaultMaxTurns, "")
 	maxBudget := fs.Float64("max-budget-usd", 0, "")
 	model := fs.String("model", "", "")
@@ -308,12 +315,19 @@ func (a *App) add(args []string) error {
 			return err
 		}
 		job.Claude = &ClaudeOptions{Path: path, Prompt: *prompt, AllowTools: splitTools(*allowTools),
-			MaxTurns: *maxTurns, MaxBudgetUSD: *maxBudget, Model: *model}
+			Unrestricted: *unrestricted, MaxTurns: *maxTurns, MaxBudgetUSD: *maxBudget, Model: *model}
 		if set["allow-tools"] && len(job.Claude.AllowTools) == 0 {
 			return usagef("--allow-tools is empty")
 		}
+		// Without this, Claude Code would read the settings in ~/.claude instead
+		// of the ones the user works with.
+		if dir := os.Getenv(configDirEnv); *unrestricted && dir != "" {
+			if _, given := env[configDirEnv]; !given {
+				env[configDirEnv] = dir
+			}
+		}
 	} else {
-		for _, f := range []string{"allow-tools", "max-turns", "max-budget-usd", "model"} {
+		for _, f := range []string{"allow-tools", "unrestricted", "max-turns", "max-budget-usd", "model"} {
 			if set[f] {
 				return usagef("--%s only applies to --claude jobs", f)
 			}

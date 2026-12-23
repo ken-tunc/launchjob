@@ -21,7 +21,8 @@ var readOnlyTools = []string{"Read", "Glob", "Grep"}
 type ClaudeOptions struct {
 	Path         string   `json:"path"`
 	Prompt       string   `json:"prompt"`
-	AllowTools   []string `json:"allow_tools,omitempty"` // empty means read-only
+	AllowTools   []string `json:"allow_tools,omitempty"` // empty means read-only, unless Unrestricted
+	Unrestricted bool     `json:"unrestricted,omitempty"`
 	MaxTurns     int      `json:"max_turns"`
 	MaxBudgetUSD float64  `json:"max_budget_usd,omitempty"`
 	Model        string   `json:"model,omitempty"`
@@ -36,6 +37,37 @@ type ClaudeRun struct {
 }
 
 func (c *ClaudeOptions) args(sessionID string) []string {
+	args := []string{
+		"-p",
+		"--output-format", "json",
+		"--session-id", sessionID,
+		// Nobody is there to answer, so deny whatever would prompt.
+		"--permission-mode", "dontAsk",
+		"--permission-prompts", "none",
+		"--max-turns", strconv.Itoa(c.MaxTurns),
+	}
+	if c.MaxBudgetUSD > 0 {
+		args = append(args, "--max-budget-usd", strconv.FormatFloat(c.MaxBudgetUSD, 'f', -1, 64))
+	}
+	if c.Model != "" {
+		args = append(args, "--model", c.Model)
+	}
+	args = append(args, c.permissionArgs()...)
+	return append(args, "--", c.Prompt)
+}
+
+// permissionArgs says what the agent may use. It ends with a list, so another
+// flag or "--" must follow.
+func (c *ClaudeOptions) permissionArgs() []string {
+	if c.Unrestricted {
+		// The settings files decide, and AllowTools adds to them. Without it,
+		// name no tools: a bare Read would open every file on the Mac, while
+		// the working directory is readable anyway.
+		if len(c.AllowTools) == 0 {
+			return nil
+		}
+		return append([]string{"--allowedTools"}, c.AllowTools...)
+	}
 	allowed, tools := readOnlyTools, append(slices.Clone(readOnlyTools), "Bash")
 	mcp := false
 	if len(c.AllowTools) > 0 {
@@ -50,29 +82,16 @@ func (c *ClaudeOptions) args(sessionID string) []string {
 		}
 	}
 	args := []string{
-		"-p",
-		"--output-format", "json",
-		"--session-id", sessionID,
 		// Ignore settings files, so that allow rules and hooks set up for
 		// interactive use do not widen what an unattended run may do.
 		"--restricted",
-		"--permission-mode", "dontAsk",
-		"--permission-prompts", "none",
 		"--tools", strings.Join(tools, ","),
-		"--max-turns", strconv.Itoa(c.MaxTurns),
 	}
 	if !mcp {
 		args = append(args, "--strict-mcp-config")
 	}
-	if c.MaxBudgetUSD > 0 {
-		args = append(args, "--max-budget-usd", strconv.FormatFloat(c.MaxBudgetUSD, 'f', -1, 64))
-	}
-	if c.Model != "" {
-		args = append(args, "--model", c.Model)
-	}
 	args = append(args, "--allowedTools")
-	args = append(args, allowed...)
-	return append(args, "--", c.Prompt)
+	return append(args, allowed...)
 }
 
 // parseClaudeOutput reads the JSON that `claude -p` printed. The error is the
