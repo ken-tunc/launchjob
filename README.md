@@ -92,6 +92,8 @@ gremlins unleash --diff origin/main # only the lines you changed
 
 CI fails when too few mutants are caught. `launchctl` itself is only exercised by the macOS test above, so mutants there count as not covered.
 
+CI also measures statement coverage, including the binary that the macOS test runs under launchd, and posts it as a comment on the pull request.
+
 rapid is only used by tests. The launchjob binary has no dependencies outside the standard library.
 
 ### GitHub Actions
