@@ -473,10 +473,10 @@ func (a *App) resume(args []string) error {
 	if job, err = a.store.loadJob(job.Name); err != nil {
 		return err
 	}
-	if job.State == stateActive && loaded {
+	switch decideResume(job, loaded, time.Now()) {
+	case resumeNothing:
 		return a.show(job)
-	}
-	if job.State == stateCompleted || job.State == statePaused && job.Schedule.due(time.Now()) {
+	case resumeRefuse:
 		return fmt.Errorf("the time of one-shot job %q has passed; add it again with a new --at", job.Name)
 	}
 	job.State = stateActive
