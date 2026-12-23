@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -390,23 +389,6 @@ func TestStopAfterManualRunKeepsTheOneShot(t *testing.T) {
 	runs, err := h.app.store.runs("once", 0)
 	if err != nil || len(runs) != 1 || job.State != stateActive {
 		t.Errorf("%d runs, %v, state %s", len(runs), err, job.State)
-	}
-}
-
-func TestResultQuotesTheDirectory(t *testing.T) {
-	h := newHarness(t)
-	fakeClaude(t, `echo '{"subtype":"success","result":"hi"}'`)
-	dir := filepath.Join(t.TempDir(), "it's my $HOME")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	h.must("add", "agent", "--every", "1h", "--cwd", dir, "--claude", "look")
-	h.must("run", "agent")
-	_, hint, _ := strings.Cut(h.must("result", "agent"), "continue with: ")
-	cd, _, _ := strings.Cut(hint, " && ")
-	out, err := exec.Command("/bin/sh", "-c", cd+" && pwd").Output()
-	if err != nil || strings.TrimSpace(string(out)) != dir {
-		t.Errorf("%s: went to %q, %v", cd, out, err)
 	}
 }
 

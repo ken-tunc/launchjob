@@ -56,19 +56,20 @@ func (r *Runner) Exec(name string) error {
 }
 
 func (r *Runner) execScheduled(job *Job) error {
-	if job.State == stateCompleted {
-		return r.launchd.Retire(job.Name) // the earlier run could not clean up
-	}
-	if job.State != stateActive {
-		return nil
-	}
-	if job.Schedule.At == nil {
+	switch decideScheduled(job, time.Now()) {
+	case scheduledRetire:
+		return r.launchd.Retire(job.Name)
+	case scheduledRun:
 		_, err := r.execute(job, triggerSchedule, "")
 		return err
+	case scheduledCompleteThenRun:
+		return r.completeThenRun(job)
 	}
-	if !job.Schedule.due(time.Now()) {
-		return nil // started by RunAtLoad
-	}
+	return nil
+}
+
+// completeThenRun runs a one-shot job.
+func (r *Runner) completeThenRun(job *Job) error {
 	// Record completion first: a crash must not make a one-shot job run twice.
 	job.State = stateCompleted
 	if err := r.store.saveJob(job); err != nil {
