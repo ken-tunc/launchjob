@@ -505,7 +505,7 @@ func (a *App) remove(args []string) error {
 }
 
 // startTimeout covers launchd's 10 second throttle between starts of one job.
-const startTimeout = 30 * time.Second
+var startTimeout = 30 * time.Second
 
 const startRetry = 2 * time.Second
 

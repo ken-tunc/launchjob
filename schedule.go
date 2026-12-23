@@ -218,29 +218,23 @@ func (c *cronSpec) matchesDay(t time.Time) bool {
 	return dom && dow
 }
 
+// next walks real time rather than building wall-clock times, which are missing
+// or ambiguous when clocks change.
 func (c *cronSpec) next(now time.Time) (time.Time, bool) {
-	y, m, d := now.Date()
+	t := now.Truncate(time.Minute).Add(time.Minute)
 	// Eight years covers February 29 across a skipped leap year.
-	for i := 0; i <= 8*366; i++ {
-		day := time.Date(y, m, d+i, 12, 0, 0, 0, now.Location())
-		if !c.matchesDay(day) {
-			continue
-		}
-		for h := range 24 {
-			if !matches(c.hour, h) {
+	for end := now.AddDate(8, 0, 1); t.Before(end); {
+		if !c.matchesDay(t) {
+			y, m, d := t.Date()
+			// Where clocks skip midnight, this can come out as earlier today.
+			if midnight := time.Date(y, m, d+1, 0, 0, 0, 0, t.Location()); midnight.After(t) {
+				t = midnight
 				continue
 			}
-			for min := range 60 {
-				if !matches(c.minute, min) {
-					continue
-				}
-				t := time.Date(day.Year(), day.Month(), day.Day(), h, min, 0, 0, now.Location())
-				// A time inside a daylight saving gap is shifted; skip it.
-				if t.After(now) && t.Hour() == h {
-					return t, true
-				}
-			}
+		} else if matches(c.hour, t.Hour()) && matches(c.minute, t.Minute()) {
+			return t, true
 		}
+		t = t.Add(time.Minute)
 	}
 	return time.Time{}, false
 }
