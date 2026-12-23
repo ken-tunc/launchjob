@@ -1,0 +1,27 @@
+package main
+
+import (
+	"fmt"
+	"time"
+)
+
+func (a *App) resume(args []string) error {
+	job, err := a.parseJob(newFlags("resume"), args)
+	if err != nil {
+		return err
+	}
+	// Read the job again after the check: a one-shot job may have completed and
+	// unloaded in between, and an older copy would run it twice.
+	loaded := a.launchd.Loaded(job.Name)
+	if job, err = a.store.loadJob(job.Name); err != nil {
+		return err
+	}
+	switch decideResume(job, loaded, time.Now()) {
+	case resumeNothing:
+		return a.show(job)
+	case resumeRefuse:
+		return fmt.Errorf("the time of one-shot job %q has passed; add it again with a new --at", job.Name)
+	}
+	job.State = stateActive
+	return a.register(job)
+}

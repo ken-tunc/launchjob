@@ -2,7 +2,6 @@
 package main
 
 import (
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,14 +9,7 @@ import (
 	"io"
 	"os"
 	"slices"
-	"time"
 )
-
-// skill is the guide for agents. It ships in the binary so that it always
-// matches the installed version.
-//
-//go:embed skills/launchjob/SKILL.md
-var skill string
 
 const usage = `launchjob schedules commands and Claude Code prompts on macOS (launchd).
 
@@ -217,86 +209,4 @@ func (a *App) printJSON(v any) error {
 	e.SetEscapeHTML(false)
 	e.SetIndent("", "  ")
 	return e.Encode(v)
-}
-
-func (a *App) skill(args []string) error {
-	if _, err := a.parse(newFlags("skill"), args); err != nil {
-		return err
-	}
-	if a.json {
-		return a.printJSON(map[string]string{"skill": skill})
-	}
-	_, err := io.WriteString(a.out, skill)
-	return err
-}
-
-func (a *App) pause(args []string) error {
-	job, err := a.parseJob(newFlags("pause"), args)
-	if err != nil {
-		return err
-	}
-	if err := a.checkNotSelf(job.Name); err != nil {
-		return err
-	}
-	// A one-shot job is marked completed when it starts, so while it is still
-	// loaded it may be running and can be stopped.
-	if job.State == stateCompleted && !a.launchd.Loaded(job.Name) {
-		return fmt.Errorf("job %q was a one-shot job and has already run", job.Name)
-	}
-	if err := a.launchd.Unload(job.Name); err != nil {
-		return err
-	}
-	// Reload: a one-shot job may have completed while it was unloading.
-	if job, err = a.store.loadJob(job.Name); err != nil {
-		return err
-	}
-	if job.State == stateActive {
-		job.State = statePaused
-		if err := a.store.saveJob(job); err != nil {
-			return err
-		}
-	}
-	return a.show(job)
-}
-
-func (a *App) resume(args []string) error {
-	job, err := a.parseJob(newFlags("resume"), args)
-	if err != nil {
-		return err
-	}
-	// Read the job again after the check: a one-shot job may have completed and
-	// unloaded in between, and an older copy would run it twice.
-	loaded := a.launchd.Loaded(job.Name)
-	if job, err = a.store.loadJob(job.Name); err != nil {
-		return err
-	}
-	switch decideResume(job, loaded, time.Now()) {
-	case resumeNothing:
-		return a.show(job)
-	case resumeRefuse:
-		return fmt.Errorf("the time of one-shot job %q has passed; add it again with a new --at", job.Name)
-	}
-	job.State = stateActive
-	return a.register(job)
-}
-
-func (a *App) remove(args []string) error {
-	job, err := a.parseJob(newFlags("rm"), args)
-	if err != nil {
-		return err
-	}
-	if err := a.checkNotSelf(job.Name); err != nil {
-		return err
-	}
-	if err := a.launchd.Unload(job.Name); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(a.store.jobDir(job.Name)); err != nil {
-		return err
-	}
-	if a.json {
-		return a.printJSON(map[string]string{"removed": job.Name})
-	}
-	fmt.Fprintf(a.out, "removed %s and its history\n", job.Name)
-	return nil
 }
