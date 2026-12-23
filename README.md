@@ -59,6 +59,12 @@ Give exactly one schedule:
 
 - **Permissions:** by default the agent can only read files in the working directory and use commands that Claude Code classes as read-only, such as `git log`. Allow more with, for example, `--allow-tools "Read,Edit,Bash(git commit *)"`. Anything else is denied and shown in `status --json` and `logs`.
 - **Settings files:** jobs run with `claude --restricted`, so allow rules, hooks and environment variables from files such as `~/.claude/settings.json` are not used. Pass the environment variables you need with `--env`. This requires Claude Code 2.1.259 or later.
+- **Using your own settings:** `--unrestricted` leaves out `--restricted`, so the job uses your allow rules, hooks, environment variables and MCP servers as an interactive session does.
+  - It may do whatever your allow rules permit, including writing, without `--allow-tools`. If you give `--allow-tools`, it adds to those rules instead of replacing the default, and file tools are no longer confined to the working directory: `Read` alone allows reading any file.
+  - Whatever would ask for permission is still denied, because nobody is there to answer. A `defaultMode` in your settings, such as `auto`, is not used.
+  - Use it only with a working directory you trust. Claude Code shows no trust dialog in unattended runs, so hooks, environment variables and MCP servers from the project's own `.claude/settings.json` and `.mcp.json` can run even if you never trusted that folder. The project's allow rules, by contrast, only count once you have trusted the folder.
+  - Environment variables in the settings files win over `--env` when both set the same name.
+  - If `CLAUDE_CONFIG_DIR` is set when you `add` the job, it is saved too, so that the job reads the same settings.
 - **Limits:** 50 turns by default. Change this with `--max-turns` and `--max-budget-usd`. Costs are Claude Code's own estimates.
 - **Follow-up:** the session ID is saved, so `claude --resume <ID>` continues the conversation.
 - **Runaway protection:** a scheduled agent cannot add, change or run jobs through `launchjob`. This prevents accidents; it is not a security boundary.
