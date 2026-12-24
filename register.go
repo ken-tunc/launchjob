@@ -6,8 +6,21 @@ import (
 	"os"
 )
 
+// lockAndLoad waits for its turn to change an existing job. The job is read only then:
+// the command before this one may have changed or deleted it.
+func (a *App) lockAndLoad(name string) (job *Job, unlock func(), err error) {
+	if unlock, err = a.store.lockJob(name); err != nil {
+		return nil, nil, err
+	}
+	if job, err = a.store.loadJob(name); err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	return job, unlock, nil
+}
+
 // register stores the job and loads it. If launchd refuses a replacement, the
-// previous job is put back.
+// previous job is put back. The caller holds the job's lock.
 func (a *App) register(job *Job) error {
 	if err := a.checkNotSelf(job.Name); err != nil {
 		return err

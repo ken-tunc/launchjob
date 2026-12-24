@@ -1,7 +1,7 @@
 # Mutation testing: `gremlins unleash`. See "Tests" in README.md.
 unleash:
   schemata: true # build once instead of once per mutant
-  timeout-max: 20s
+  timeout-max: 30s # more than the whole test suite takes
   threshold:
     efficacy: 94 # the rest make no visible difference, such as a longer sleep
 mutants:

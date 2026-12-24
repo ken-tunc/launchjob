@@ -42,54 +42,70 @@ def Sim.tick (m : Sim) (how : String) : Sim :=
   | some m => m.runner how 10
   | none => m
 
-/-- Finishes a CLI command. launchd accepts the first load (`ok`), refuses it (`fail`),
-or the CLI is killed just before it (`die`). -/
-def Sim.finishCli (m : Sim) (how : String) : Nat → Sim
-  | 0 => m
-  | n + 1 =>
-    let e : Event := match m.s.cli with
-      | .load _ => if how == "die" then .cliKill else .cli (how == "ok")
-      | _ => .cli true
-    match m.event e with
-    | some m => m.finishCli how n
-    | none => m
+/-- Whether a command that ended with the step `last` succeeded. -/
+def Sim.succeeded (m : Sim) (last : Cli) : Bool := match last with
+  | .load _ | .savePaused _ | .delete | .request _ => true
+  | .reread _ => m.s.disk.any (·.status = .active)
+  | .rereadPaused => m.s.disk.isSome
+  | _ => false
 
-/-- Runs one line and says whether the command succeeded. A last word of `race:how` lets
-launchd start the runner after the CLI has read the job and before it asks launchd. -/
-def Sim.line (m : Sim) (words : List String) : Option (Sim × Bool) :=
-  let command (e : Event) (how race : String) : Sim × Bool :=
+/-- Finishes the CLI command of process `p`, and says whether it succeeded. launchd accepts
+the first load (`ok`), refuses it (`fail`), or the CLI is killed just before it (`die`). -/
+def Sim.finishCli (m : Sim) (p : Nat) (how : String) : Nat → Sim × Bool
+  | 0 => (m, false)
+  | n + 1 =>
+    let c := m.s.cli p
+    let e : Event := match c with
+      | .load _ => if how == "die" then .cliKill p else .cli p (how == "ok")
+      | _ => .cli p true
     match m.event e with
     | none => (m, false)
     | some m =>
-      let m := if race == "-" then m else m.tick race
-      (m.finishCli how 10, how == "ok")
-  match words with
-  | ["add", kind, how, race] => some (command (.add (kind == "at")) how race)
-  | ["resume", how, race] => match m.event .resume with
-    | none => some (m, false)
-    | some m => do
-      let m := if race == "-" then m else m.tick race
-      let m ← (← m.event (.cli true)).event (.cli true)
-      if m.s.cli = .idle then return (m, m.s.disk.any (·.status = .active))
-      return (m.finishCli how 10, how == "ok")
-  | ["pause", race] => match m.event .pause with
-    | none => some (m, false)
-    | some after =>
-      let after := if race == "-" then after else after.tick race
-      if m.s.disk.any (·.status = .completed) && !after.s.loaded then
-        (after.event .cliKill).map (·, false)
-      else some (after.finishCli "ok" 10, true)
-  | ["rm", race] => some (command .remove "ok" race)
-  | ["run", how] =>
-    if m.s.loaded && m.s.disk.any (·.status = .active) then
-      (m.event .run).map fun m => (m.tick how, how == "ok")
-    else some (m, false)
+      if m.s.cli p = .idle then (m, e matches .cli .. && m.succeeded c) else m.finishCli p how n
+
+/-- Process `p`, which is waiting to do `c`, takes the lock and finishes. A `race` lets
+launchd start the runner after the CLI has read the job and before it asks launchd. -/
+def Sim.turn (m : Sim) (p : Nat) (c : Command) (how : String := "ok") (race : String := "-") :
+    Option (Sim × Bool) := do
+  let job := m.s.disk
+  let mut m ← m.event (.lock p)
+  if c matches .pause | .remove then m ← m.event (.cli p true)
+  if m.s.cli p = .idle then return (m, false)
+  if race != "-" && job.isSome then m := m.tick race
+  if c = .pause && job.any (·.status = .completed) && !m.s.loaded then
+    return (← m.event (.cliKill p), false)
+  return m.finishCli p how 10
+
+def parseCommand : List String → Option (Command × String)
+  | ["add", kind, how] => some (.add (kind == "at"), how)
+  | ["resume", how] => some (.resume, how)
+  | ["pause"] => some (.pause, "ok")
+  | ["rm"] => some (.remove, "ok")
+  | _ => none
+
+/-- Runs one line and says whether the command succeeded. `c + d` starts the command `d`
+while `c` has the lock. A last word other than `-` is the `race` of `Sim.turn`. -/
+def Sim.line (m : Sim) (words : List String) : Option (Sim × Bool) :=
+  if words.contains "+" then do
+    let (c, how) ← parseCommand (words.takeWhile (· != "+"))
+    let (d, how') ← parseCommand ((words.dropWhile (· != "+")).drop 1)
+    let m ← m.event (.command 0 c)
+    let m ← m.event (.command 1 d)
+    let (m, ok) ← m.turn 0 c how
+    let (m, ok') ← m.turn 1 d how'
+    return (m, ok && ok')
+  else match words with
+  | ["run", how] => do
+    let (m, ok) ← (← m.event (.command 0 .run)).turn 0 .run
+    return if ok then (m.tick how, how == "ok") else (m, false)
   | ["tick", how] => some (m.tick how, true)
   | ["time", when_] => match m.s.disk with
     | some j => (m.event (.setDue j.reg (when_ == "due"))).map (·, true)
     | none => some (m, true)
   | ["reboot"] => (m.event .reboot).map (·, true)
-  | _ => none
+  | _ => do
+    let (c, how) ← parseCommand words.dropLast
+    (← m.event (.command 0 c)).turn 0 c how (← words.getLast?)
 
 def Sim.describe (m : Sim) (ok : Bool) : String :=
   let job := match m.s.disk with
