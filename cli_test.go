@@ -78,6 +78,9 @@ func TestStatusText(t *testing.T) {
 		`"-c" "exit 3"]`, "timeout:  1m30s\n", "notify:   never\n", "no runs yet; `launchjob run j`")
 	_, _ = h.do("run", "j")
 	out := h.must("status", "j")
+	if strings.Contains(out, "env:") {
+		t.Errorf("env shown, although none was given:\n%s", out)
+	}
 	h.contains(out, "RUN ")
 	if !regexp.MustCompile(`failed \d{4}-\d\d-\d\d \d\d:\d\d \(exit 3\)`).MatchString(out) {
 		t.Errorf("the result is missing from:\n%s", out)

@@ -18,6 +18,9 @@ func (a *App) update(args []string) error {
 	if len(o.set) == 0 && len(o.command) == 0 {
 		return usagef("nothing to change: give a schedule, an option or -- <command>")
 	}
+	if o.command != nil && len(o.command) == 0 {
+		return usagef("nothing to run after --")
+	}
 	job, unlock, err := a.lockAndLoad(name)
 	if err != nil {
 		return err
@@ -36,6 +39,9 @@ func (a *App) update(args []string) error {
 		}
 		return a.show(updated)
 	}
+	if err := a.checkPermanent(); err != nil {
+		return err
+	}
 	// Unload before the last look at the state: a one-shot job may complete until
 	// then, and must not run twice. Try twice, as register does.
 	if err := a.launchd.Unload(name); err != nil && a.launchd.Unload(name) != nil {
@@ -45,7 +51,7 @@ func (a *App) update(args []string) error {
 		return err
 	}
 	if job.State == stateCompleted && !o.setsSchedule() {
-		return errAlreadyRan(name)
+		return fmt.Errorf("one-shot job %q started during the update, which may have stopped its run; check `launchjob status %s`, and give a new --at to run it again", name, name)
 	}
 	return a.register(updated)
 }
@@ -83,6 +89,9 @@ func (o *addOptions) applyTo(old *Job, now time.Time) (*Job, error) {
 	if o.set["notify"] {
 		if job.Notify, err = o.notifyWhen(); err != nil {
 			return nil, err
+		}
+		if o.notify == "" && old.Claude != nil {
+			job.Notify = notifyAlways // the default of --claude jobs
 		}
 	}
 	job.Env = maps.Clone(old.Env)
@@ -129,6 +138,11 @@ func (o *addOptions) applyToClaude(job *Job) error {
 	c := *job.Claude
 	if o.set["claude"] {
 		c.Prompt = o.claude.Prompt
+		// Like a new command, a new prompt finds the program again: it may have moved.
+		var err error
+		if c.Path, err = resolveCommand("claude", job.Cwd); err != nil {
+			return err
+		}
 	}
 	if o.set["allow-tools"] {
 		c.AllowTools = o.claude.AllowTools

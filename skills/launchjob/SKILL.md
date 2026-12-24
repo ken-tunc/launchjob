@@ -55,7 +55,7 @@ A `--claude` job runs unattended:
 
 - `timed_out`: raise `--timeout` or make the job lighter. If there was no output, macOS may have been waiting for permission to access a folder such as Documents. Ask the user to watch for a dialog while you `run` it again.
 - `interrupted`: the job was stopped midway because it was changed, the user logged out or the Mac lost power.
-- Command not found: jobs use the PATH from when they were added. Pass a PATH that has the command with `launchjob update <name> --env PATH=...`.
+- Command not found: jobs use the PATH from when they were added. Pass a PATH that has the command with `launchjob update <name> --env PATH=...`. If the job's own program has moved, give its command (`-- <command>`) or prompt (`--claude "<prompt>"`) to `update` again, which looks the program up again.
 
 ## When a job did not run on time
 
@@ -65,9 +65,9 @@ A `--claude` job runs unattended:
 
 Use `pause` and `resume` to stop and restart a job. `rm` also deletes the history, so use it only when the user asks to delete the job. `add`, `update`, `pause` and `rm` stop a run in progress.
 
-To stop a job until a date, pause it now and add a one-time job that resumes it before the first run that should happen again. Leave some time in between, because the Mac may be asleep or off. `add` saves the full path of `launchjob`, so the plain name is enough:
+To stop a job until a date, pause it now and add a one-time job that resumes it before the first run that should happen again. Leave some time in between, because the Mac may be asleep or off. `add` saves the full path of `launchjob`, so the plain name is enough. `--cwd ~` matters: in a project under Documents, the job could wait for a permission dialog that nobody answers.
 
 ```sh
 launchjob pause morning-review
-launchjob add morning-review-resume --at "2027-01-03 12:00" -- launchjob resume morning-review
+launchjob add morning-review-resume --at "2027-01-03 12:00" --cwd ~ -- launchjob resume morning-review
 ```

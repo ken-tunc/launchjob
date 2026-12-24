@@ -41,8 +41,8 @@ func (a *App) add(args []string) error {
 	if err != nil {
 		return err
 	}
-	if strings.Contains(a.executable, "/go-build") {
-		return errors.New("launchd needs a permanent launchjob binary; use `go install` instead of `go run`")
+	if err := a.checkPermanent(); err != nil {
+		return err
 	}
 	unlock, err := a.store.lockJob(name)
 	if err != nil {
@@ -50,6 +50,14 @@ func (a *App) add(args []string) error {
 	}
 	defer unlock()
 	return a.register(job)
+}
+
+// checkPermanent refuses to register a binary that `go run` deletes afterwards.
+func (a *App) checkPermanent() error {
+	if strings.Contains(a.executable, "/go-build") {
+		return errors.New("launchd needs a permanent launchjob binary; use `go install` instead of `go run`")
+	}
+	return nil
 }
 
 func (a *App) parseAdd(args []string) (string, *addOptions, error) {

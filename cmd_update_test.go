@@ -101,6 +101,74 @@ func TestUpdateKeepsTheSavedPath(t *testing.T) {
 	}
 }
 
+func TestUpdateWithAPromptFindsClaudeAgain(t *testing.T) {
+	h := newHarness(t)
+	fakeClaude(t, "true")
+	h.must("add", "j", "--every", "1h", "--claude", "look")
+	old, err := h.app.store.loadJob("j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeClaude(t, "true")
+	h.must("update", "j", "--claude", "check")
+	if job, err := h.app.store.loadJob("j"); err != nil || job.Claude.Path == old.Claude.Path {
+		t.Errorf("still uses the old program: %+v, %v", job.Claude, err)
+	}
+}
+
+func TestUpdateSavesTheConfigDirOnlyWhenSet(t *testing.T) {
+	h := newHarness(t)
+	fakeClaude(t, "true")
+	t.Setenv(configDirEnv, "")
+	h.must("add", "j", "--every", "1h", "--claude", "look")
+	for _, dir := range []string{"", "/config"} {
+		t.Setenv(configDirEnv, dir)
+		h.must("update", "j", "--unrestricted")
+		job, err := h.app.store.loadJob("j")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, saved := job.Env[configDirEnv]; got != dir || saved != (dir != "") {
+			t.Errorf("saved %q (%t), want %q", got, saved, dir)
+		}
+	}
+	h.must("update", "j", "--unrestricted=false")
+	h.contains(h.must("status", "j"), "tools:    read-only\n")
+}
+
+func TestUpdateRetriesSlowUnload(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "true")
+	h.app.launchd = &flakyLaunchd{fakeLaunchd: h.launchd, unloadErr: errors.New("did not unload")}
+	h.must("update", "j", "--every", "2h")
+	if !h.launchd.Loaded("j") {
+		t.Error("not loaded")
+	}
+}
+
+func TestUpdateToTheDefaultNotification(t *testing.T) {
+	h := newHarness(t)
+	fakeClaude(t, "true")
+	h.must("add", "command", "--every", "1h", "--notify", "never", "--", "true")
+	h.must("add", "agent", "--every", "1h", "--notify", "never", "--claude", "look")
+	for name, want := range map[string]string{"command": notifyFailure, "agent": notifyAlways} {
+		h.must("update", name, "--notify", "")
+		if job, err := h.app.store.loadJob(name); err != nil || job.Notify != want {
+			t.Errorf("%s: %+v, %v", name, job, err)
+		}
+	}
+}
+
+func TestUpdateNeedsAPermanentBinary(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "true")
+	h.app.executable = "/tmp/go-build1/b001/exe/launchjob"
+	h.fails("go install", "update", "j", "--every", "2h")
+	if job, err := h.app.store.loadJob("j"); err != nil || job.Schedule.EverySeconds != 3600 || !h.launchd.Loaded("j") {
+		t.Errorf("the job changed: %+v, %v", job, err)
+	}
+}
+
 func TestUpdateLeavesAPausedJobPaused(t *testing.T) {
 	h := newHarness(t)
 	h.must("add", "j", "--every", "1h", "--env", "K=secret", "--", "true")
@@ -171,6 +239,7 @@ func TestUpdateFailures(t *testing.T) {
 	for _, c := range []struct{ line, want string }{
 		{"command", "nothing to change"},
 		{"command --json", "nothing to change"},
+		{"command --timeout 5m --", "nothing to run"},
 		{"command --every 1h --cron @daily", "exactly one"},
 		{"command --every 1s", "at least"},
 		{"command --timeout 1ms", "whole seconds"},
@@ -210,16 +279,17 @@ func TestSilentRunsGetAHint(t *testing.T) {
 	h := newHarness(t)
 	h.must("add", "j", "--every", "1h", "--", "true")
 	for _, c := range []struct {
-		age    time.Duration
-		claude *ClaudeRun
-		file   string
-		want   string
+		age        time.Duration
+		claude     *ClaudeRun
+		file, text string
+		want       string
 	}{
 		{age: 50 * time.Second},
 		{age: 2 * time.Minute, want: silentHint},
 		{age: 2 * time.Minute, claude: &ClaudeRun{}, want: silentClaudeHint},
-		{age: 2 * time.Minute, file: "stdout.log"},
-		{age: 2 * time.Minute, file: "stderr.log"},
+		{age: 2 * time.Minute, file: "stdout.log", want: silentHint}, // the runner creates empty files
+		{age: 2 * time.Minute, file: "stdout.log", text: "x"},
+		{age: 2 * time.Minute, file: "stderr.log", text: "x"},
 	} {
 		id, lock, err := h.app.store.createRun("j")
 		if err != nil {
@@ -227,7 +297,7 @@ func TestSilentRunsGetAHint(t *testing.T) {
 		}
 		dir := h.app.store.runDir("j", id)
 		if c.file != "" {
-			if err := os.WriteFile(filepath.Join(dir, c.file), []byte("x"), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, c.file), []byte(c.text), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}

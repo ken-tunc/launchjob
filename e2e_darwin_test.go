@@ -72,7 +72,7 @@ func TestE2E(t *testing.T) {
 	expect(0, "hi world", "run", "e2e-script")
 	expect(0, "paused", "pause", "e2e-script")
 	expect(0, "paused", "update", "e2e-script", "--timeout", "5m")
-	add("e2e-resume", "--at", "+1h", "--notify", "never", "--", bin, "resume", "e2e-script")
+	add("e2e-resume", "--at", "+1h", "--cwd", dir, "--notify", "never", "--", bin, "resume", "e2e-script")
 	expect(0, "active", "run", "e2e-resume")
 	expect(0, "hi world", "run", "e2e-script")
 
