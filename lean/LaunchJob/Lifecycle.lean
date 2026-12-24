@@ -8,10 +8,15 @@ Assumptions about the outside world:
 - launchd runs at most one runner per job, and only while the job is loaded.
 - A job that launchd no longer reports as loaded has no runner. The CLI waits for
   this after `launchctl bootout`.
+- launchd only unloads a job that a command or the runner asked it to unload. Both delete
+  the plist first.
 - At login, launchd loads exactly the plists that are on disk.
 - Replacing `job.json` is atomic and survives a power loss.
 - At most one process holds the lock of a job, and the lock ends with the process. When a
-  command is killed, a `launchctl` that it started has no effect afterwards. -/
+  command is killed, launchd may finish an unload later, but a `launchctl` that the command
+  started has no effect on what later commands load.
+
+A command that stops because of an error, such as a full disk, counts as killed. -/
 namespace LaunchJob.Lifecycle
 
 inductive Status | active | paused | completed
@@ -43,25 +48,28 @@ deriving DecidableEq, Repr
 inductive Command | add (oneShot : Bool) | resume | pause | remove | run
 deriving DecidableEq, Repr
 
+/-- Why a CLI process unloads the job. -/
+inductive Goal | replace (new : Job) | resume | pause | remove
+deriving DecidableEq, Repr
+
 /-- What a CLI process does next. It holds the lock in every state after `waiting`.
 `prev` is the job that `register` puts back on failure. -/
 inductive Cli
   | idle
   | waiting (c : Command)                -- for the lock
+  | unload (g : Goal)                    -- delete the plist
+  | bootout (g : Goal)                   -- wait until launchd has unloaded the job
   | checkLoaded                          -- `resume`: ask launchd, then read the job
   | reread (loaded : Bool)
-  | replace (new : Job)                  -- `register`: unload
-  | readPrev (new : Job)
+  | readPrev (new : Job)                 -- `register`, after unloading
   | save (new : Job) (prev : Option Job)
   | load (prev : Option Job)
   | restore (prev : Option Job)
   | reload
   | pause                                -- `pause`: read the job
-  | unloadPaused
   | rereadPaused
   | savePaused (j : Job)
   | remove                               -- `rm`: read the job
-  | unloadRemoved
   | delete
   | run                                  -- `run`: read the job
   | runLoaded (j : Job)                  -- ask launchd
@@ -69,6 +77,20 @@ inductive Cli
 deriving DecidableEq, Repr
 
 attribute [grind cases] Status
+
+/-- What comes after the unload. -/
+def Goal.next : Goal → Cli
+  | .replace new => .readPrev new
+  | .resume => .reread false
+  | .pause => .rereadPaused
+  | .remove => .delete
+
+/-- Whether the process has started to unload the job and has not finished the command. -/
+def Cli.changing : Cli → Bool
+  | .bootout _ | .reread false | .readPrev _ | .save .. | .load _ | .restore _ | .reload
+  | .rereadPaused | .savePaused _ | .delete => true
+  | .idle | .waiting _ | .unload _ | .checkLoaded | .reread true | .pause | .remove | .run
+  | .runLoaded _ | .request _ => false
 
 structure State where
   disk : Option Job := none
@@ -91,6 +113,7 @@ inductive Event
   | setDue (r : Reg) (due : Bool) -- time passes, or the time zone changes
   | expire -- the run request is too old
   | reboot -- power loss, or logout and login
+  | unloaded -- the end of an unload that nobody waits for any more
   -- the runner
   | take
   | manualDone (interrupted : Bool)
@@ -103,7 +126,7 @@ inductive Event
   | command (p : Nat) (c : Command)
   | lock (p : Nat)
   | cli (p : Nat) (ok : Bool) -- the next step; `ok` is whether launchd accepts a load
-  | cliKill (p : Nat) -- or it gives up waiting for the lock
+  | cliKill (p : Nat) -- or it gives up waiting for the lock or for launchd
 deriving Repr
 
 def count (runs : Reg → Nat) (r : Reg) : Reg → Nat := fun x => if x = r then runs x + 1 else runs x
@@ -117,14 +140,16 @@ def State.goto (s : State) (p : Nat) (next : Cli) : State := { s with cli := set
 def State.done (s : State) (p : Nat) : State :=
   { s with cli := setCli s.cli p .idle, lock := if s.lock = some p then none else s.lock }
 
-/-- The unload finishes only when no runner is left. -/
-def unload (s : State) (p : Nat) (next : Cli) : Option State :=
-  if s.runner = .none then some ({ s with plist := false, loaded := false }.goto p next) else none
+/-- What `Launchd.Loaded` says: launchd has the job and is going to keep it. -/
+def State.kept (s : State) : Bool := s.loaded && s.plist
 
 /-- The next step of process `p`, which is in state `c` and holds the lock. -/
 def cliStep (s : State) (p : Nat) (ok : Bool) : Cli → Option State
   | .idle | .waiting _ => none
-  | .checkLoaded => some (s.goto p (.reread s.loaded))
+  | .unload g => some ({ s with plist := false }.goto p (.bootout g))
+  -- The unload finishes only when no runner is left.
+  | .bootout g => if s.runner = .none then some ({ s with loaded := false }.goto p g.next) else none
+  | .checkLoaded => some (if s.kept then s.goto p (.reread true) else s.goto p (.unload .resume))
   | .reread loaded => match s.disk with
     | none => some (s.done p)
     | some j =>
@@ -132,8 +157,8 @@ def cliStep (s : State) (p : Nat) (ok : Bool) : Cli → Option State
         | .completed => true
         | .active => loaded -- nothing to do
         | .paused => j.reg.oneShot && s.due j.reg
-      some (if refused then s.done p else s.goto p (.replace { j with status := .active }))
-  | .replace new => unload s p (.readPrev new)
+      -- `register` unloads again, but by now that changes nothing.
+      some (if refused then s.done p else s.goto p (.readPrev { j with status := .active }))
   | .readPrev new => some (s.goto p (.save new s.disk))
   | .save new prev => some ({ s with disk := some new, request := none }.goto p (.load prev))
   | .load prev =>
@@ -146,19 +171,17 @@ def cliStep (s : State) (p : Nat) (ok : Bool) : Cli → Option State
     | none => some ({ s with disk := none, request := none }.done p)
   | .reload => some ({ s with plist := ok, loaded := ok }.done p)
   -- The CLI refuses a completed job that is not loaded, but here nothing depends on it.
-  | .pause => some (if s.disk = none then s.done p else s.goto p .unloadPaused)
-  | .unloadPaused => unload s p .rereadPaused
+  | .pause => some (if s.disk = none then s.done p else s.goto p (.unload .pause))
   | .rereadPaused => match s.disk with
     | some j => some (if j.status = .active then s.goto p (.savePaused j) else s.done p)
     | none => some (s.done p)
   | .savePaused j => some ({ s with disk := some { j with status := .paused } }.done p)
-  | .remove => some (if s.disk = none then s.done p else s.goto p .unloadRemoved)
-  | .unloadRemoved => unload s p .delete
+  | .remove => some (if s.disk = none then s.done p else s.goto p (.unload .remove))
   | .delete => some ({ s with disk := none, request := none }.done p)
   | .run => match s.disk with
     | some j => some (if j.status = .active then s.goto p (.runLoaded j) else s.done p)
     | none => some (s.done p)
-  | .runLoaded j => some (if s.loaded then s.goto p (.request j) else s.done p)
+  | .runLoaded j => some (if s.kept then s.goto p (.request j) else s.done p)
   -- `start` is the kickstart. The CLI keeps the lock until the run exists, and deletes the
   -- request (`expire`) if it gives up, but the proofs do not need that.
   | .request j => some ({ s with request := some j.reg }.done p)
@@ -171,6 +194,7 @@ def step (s : State) : Event → Option State
   | .setDue r due => some { s with due := fun x => if x = r then due else s.due x }
   | .expire => some { s with request := none }
   | .reboot => some { s with loaded := s.plist, runner := .none, cli := fun _ => .idle, lock := none }
+  | .unloaded => if !s.plist && s.runner = .none then some { s with loaded := false } else none
   | .take => match s.runner with
     | .read j => some { s with request := none, runner := if s.request.isSome then .manual j else .decide j }
     | _ => none
@@ -206,7 +230,7 @@ def step (s : State) : Event → Option State
       match c with
       -- A new registration needs its number only now, because nobody else has seen it.
       | .add oneShot =>
-        some ({ s with nextId := s.nextId + 1 }.goto p (.replace ⟨⟨s.nextId, oneShot⟩, .active⟩))
+        some ({ s with nextId := s.nextId + 1 }.goto p (.unload (.replace ⟨⟨s.nextId, oneShot⟩, .active⟩)))
       | .resume => some (s.goto p .checkLoaded)
       | .pause => some (s.goto p .pause)
       | .remove => some (s.goto p .remove)

@@ -129,7 +129,7 @@ type lifecycleSim struct {
 	added         int
 	mu            sync.Mutex
 	onAsk         func() // runs once, before the next Unload or Loaded
-	load          string // what happens to the next Load
+	load          string // what happens to the next Load, or "cut" for the next Unload
 	how           string // how the current runner ends
 }
 
@@ -144,6 +144,15 @@ func newLifecycleSim(t *testing.T) *lifecycleSim {
 		return nil
 	}}
 	return s
+}
+
+// cut is what a command sees that dies while launchd unloads the job.
+func (s *lifecycleSim) cut() bool {
+	if s.load != "cut" || !s.loaded {
+		return false
+	}
+	s.load = "ok"
+	return true
 }
 
 // killed is the panic that stands for a process dying.
@@ -169,7 +178,7 @@ func (s *lifecycleSim) Load(string, []byte) error {
 	if how == "die" {
 		panic(killed{})
 	}
-	s.plist, s.loaded = how == "ok", how == "ok"
+	s.plist, s.loaded = how != "fail", how != "fail"
 	if how == "fail" {
 		return errors.New("refused")
 	}
@@ -187,7 +196,11 @@ func (s *lifecycleSim) Unload(string) error {
 	s.asked()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.plist, s.loaded = false, false
+	s.plist = false
+	if s.cut() {
+		panic(killed{})
+	}
+	s.loaded = false
 	return nil
 }
 
@@ -204,7 +217,7 @@ func (s *lifecycleSim) Loaded(string) bool {
 	s.asked()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.loaded
+	return s.loaded && s.plist
 }
 
 func (s *lifecycleSim) Start(string) error {
@@ -271,7 +284,7 @@ func (s *lifecycleSim) command(w []string) (load string, run func() error) {
 		args = append(append(args, "--notify", "always"), schedule...)
 		args = append(args, "--", "/bin/sh", "-c", `[ ! -e "$0" ] || exec sleep 60`, s.hold, strconv.Itoa(s.added))
 		s.added++
-	case "resume":
+	default:
 		load = w[1]
 	}
 	return load, func() error {
@@ -334,6 +347,8 @@ func (s *lifecycleSim) do(line string) error {
 		}
 	case "reboot":
 		s.loaded = s.plist
+	case "unloaded": // launchd ends an unload that a killed command asked for
+		s.loaded = s.loaded && s.plist
 	}
 	return nil
 }
@@ -352,13 +367,13 @@ func (s *lifecycleSim) describe(ok bool) string {
 			}
 		}
 	}
-	return fmt.Sprintf("ok=%t %s loaded=%t scheduled=%d manual=%d", ok, job, s.loaded, scheduled, manual)
+	return fmt.Sprintf("ok=%t %s loaded=%t plist=%t scheduled=%d manual=%d", ok, job, s.loaded, s.plist, scheduled, manual)
 }
 
 func randomLifecycleLine() string {
 	ends := func() string { return pick("ok", "ok", "interrupt", "crash", "norun", "stuck") }
-	load := func() string { return pick("ok", "ok", "fail", "die") }
-	command := func(load string) string {
+	load := func() string { return pick("ok", "ok", "ok", "fail", "die", "cut") }
+	command := func(load string) string { // pause and rm load nothing, so only "cut" matters to them
 		switch rand.IntN(8) {
 		case 0, 1:
 			return "add at " + load
@@ -367,16 +382,16 @@ func randomLifecycleLine() string {
 		case 3, 4:
 			return "resume " + load
 		case 5, 6:
-			return "pause"
+			return "pause " + load
 		}
-		return "rm"
+		return "rm " + load
 	}
-	switch rand.IntN(15) {
+	switch rand.IntN(16) {
 	case 0, 1, 2, 3, 4, 5, 6:
 		return command(load()) + " " + pick("-", ends())
 	case 7:
 		// An outcome that the first command does not use would hit the second one.
-		first := pick("add at "+load(), "add cron "+load(), "resume ok", "pause", "rm")
+		first := pick("add at "+load(), "add cron "+load(), "resume ok", "pause ok", "rm ok")
 		return first + " + " + command("ok")
 	case 8:
 		return "run " + pick("ok", "ok", "interrupt")
@@ -384,6 +399,8 @@ func randomLifecycleLine() string {
 		return "time " + pick("due", "due", "due", "early")
 	case 11:
 		return "reboot"
+	case 12:
+		return "unloaded"
 	}
 	return "tick " + ends()
 }

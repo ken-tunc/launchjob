@@ -74,6 +74,26 @@ func TestE2E(t *testing.T) {
 	expect(0, "interrupted", "status", "e2e-replace")
 	expect(7, "exit 7", "run", "e2e-replace")
 
+	// A command that is killed while launchd stops the job leaves an unload behind. It
+	// must not take the job away after `resume` has said that the job is active.
+	add("e2e-cut", "--every", "1h", "--notify", "never", "--", "sh", "-c", `trap "" TERM; while :; do sleep 1; done`)
+	expect(0, "running", "run", "e2e-cut", "--no-wait")
+	pause := exec.Command(bin, "pause", "e2e-cut")
+	if err := pause.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second) // the runner gives the job killGrace to exit
+	if err := pause.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := pause.Wait(); err == nil {
+		t.Error("pause ended before it was killed")
+	}
+	expect(0, `"loaded": false`, "status", "e2e-cut", "--json")
+	expect(0, "active", "resume", "e2e-cut")
+	time.Sleep(killGrace + 2*time.Second) // by now the unload would have ended
+	expect(0, `"loaded": true`, "status", "e2e-cut", "--json")
+
 	// Commands that change the same job at once leave it paused and unloaded, or
 	// active and loaded.
 	add("e2e-both", "--every", "1h", "--notify", "never", "--", "true")

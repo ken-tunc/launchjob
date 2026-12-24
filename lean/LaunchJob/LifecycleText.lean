@@ -50,13 +50,15 @@ def Sim.succeeded (m : Sim) (last : Cli) : Bool := match last with
   | _ => false
 
 /-- Finishes the CLI command of process `p`, and says whether it succeeded. launchd accepts
-the first load (`ok`), refuses it (`fail`), or the CLI is killed just before it (`die`). -/
+the first load (`ok`), refuses it (`fail`), or the CLI is killed just before it (`die`) or
+while launchd unloads the job (`cut`). -/
 def Sim.finishCli (m : Sim) (p : Nat) (how : String) : Nat → Sim × Bool
   | 0 => (m, false)
   | n + 1 =>
     let c := m.s.cli p
     let e : Event := match c with
-      | .load _ => if how == "die" then .cliKill p else .cli p (how == "ok")
+      | .load _ => if how == "die" then .cliKill p else .cli p (how != "fail")
+      | .bootout _ => if how == "cut" && m.s.loaded then .cliKill p else .cli p true
       | _ => .cli p true
     match m.event e with
     | none => (m, false)
@@ -72,15 +74,15 @@ def Sim.turn (m : Sim) (p : Nat) (c : Command) (how : String := "ok") (race : St
   if c matches .pause | .remove then m ← m.event (.cli p true)
   if m.s.cli p = .idle then return (m, false)
   if race != "-" && job.isSome then m := m.tick race
-  if c = .pause && job.any (·.status = .completed) && !m.s.loaded then
+  if c = .pause && job.any (·.status = .completed) && !m.s.kept then
     return (← m.event (.cliKill p), false)
   return m.finishCli p how 10
 
 def parseCommand : List String → Option (Command × String)
   | ["add", kind, how] => some (.add (kind == "at"), how)
   | ["resume", how] => some (.resume, how)
-  | ["pause"] => some (.pause, "ok")
-  | ["rm"] => some (.remove, "ok")
+  | ["pause", how] => some (.pause, how)
+  | ["rm", how] => some (.remove, how)
   | _ => none
 
 /-- Runs one line and says whether the command succeeded. `c + d` starts the command `d`
@@ -103,6 +105,7 @@ def Sim.line (m : Sim) (words : List String) : Option (Sim × Bool) :=
     | some j => (m.event (.setDue j.reg (when_ == "due"))).map (·, true)
     | none => some (m, true)
   | ["reboot"] => (m.event .reboot).map (·, true)
+  | ["unloaded"] => some ((m.event .unloaded).getD m, true)
   | _ => do
     let (c, how) ← parseCommand words.dropLast
     (← m.event (.command 0 c)).turn 0 c how (← words.getLast?)
@@ -114,6 +117,6 @@ def Sim.describe (m : Sim) (ok : Bool) : String :=
       let status := match j.status with
         | .active => "active" | .paused => "paused" | .completed => "completed"
       s!"job {j.reg.id} {status}"
-  s!"ok={ok} {job} loaded={m.s.loaded} scheduled={m.scheduled} manual={m.manual}"
+  s!"ok={ok} {job} loaded={m.s.loaded} plist={m.s.plist} scheduled={m.scheduled} manual={m.manual}"
 
 end LaunchJob.Lifecycle

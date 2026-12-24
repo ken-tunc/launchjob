@@ -15,9 +15,19 @@ func (a *App) resume(args []string) error {
 		return err
 	}
 	defer unlock()
-	// Read the job again after the check: a one-shot job may have completed and
-	// unloaded in between, and an older copy would run it twice.
 	loaded := a.launchd.Loaded(job.Name)
+	if !loaded {
+		if err := a.checkNotSelf(job.Name); err != nil {
+			return err
+		}
+		// launchd may still be unloading the job, because of a command that was killed.
+		// Wait for the end of that, or the job would disappear after this command.
+		if err := a.launchd.Unload(job.Name); err != nil {
+			return err
+		}
+	}
+	// Read the job again now: a one-shot job may have completed and unloaded in
+	// between, and an older copy would run it twice.
 	if job, err = a.store.loadJob(job.Name); err != nil {
 		return err
 	}
