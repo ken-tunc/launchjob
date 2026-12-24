@@ -159,7 +159,8 @@ def cliStep (s : State) (p : Nat) (ok : Bool) : Cli → Option State
     | some j => some (if j.status = .active then s.goto p (.runLoaded j) else s.done p)
     | none => some (s.done p)
   | .runLoaded j => some (if s.loaded then s.goto p (.request j) else s.done p)
-  -- `start` is the kickstart.
+  -- `start` is the kickstart. The CLI keeps the lock until the run exists, and deletes the
+  -- request (`expire`) if it gives up, but the proofs do not need that.
   | .request j => some ({ s with request := some j.reg }.done p)
 
 /-- `none` means that the event cannot happen in this state. -/

@@ -168,6 +168,9 @@ func (s *Store) jobs() ([]*Job, error) {
 		}
 		j, err := s.loadJob(e.Name())
 		if err != nil {
+			if _, statErr := os.Stat(s.jobFile(e.Name())); errors.Is(statErr, fs.ErrNotExist) {
+				continue // deleted since the check above
+			}
 			return nil, err
 		}
 		out = append(out, j)
@@ -263,6 +266,9 @@ func (s *Store) runs(name string, limit int) ([]*Run, error) {
 		}
 		r, err := s.loadRun(name, id)
 		if err != nil {
+			if _, statErr := os.Stat(filepath.Join(s.runDir(name, id), "run.json")); errors.Is(statErr, fs.ErrNotExist) {
+				continue // deleted since the check above
+			}
 			return nil, err
 		}
 		out = append(out, r)

@@ -125,7 +125,6 @@ func (c *concurrentJob) describe() string {
 func TestConcurrentCommandsTakeTurns(t *testing.T) {
 	t.Setenv(agentRunEnv, "")
 	t.Setenv(jobEnvName, "")
-	setStartTimeout(t, time.Second) // `run` waits for its run even if `rm` deletes it
 	commands := []string{"add new", "run", "pause", "resume", "rm"}
 	// A group, so that the settings above last until the parallel tests are done.
 	t.Run("all", func(t *testing.T) {

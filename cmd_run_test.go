@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -25,19 +26,19 @@ func TestRunDropsItsRequestWhenTheStartFails(t *testing.T) {
 	}
 }
 
-func TestAwaitRunFindsTheRunOfItsRequest(t *testing.T) {
+func TestAwaitStartFindsTheRunOfItsRequest(t *testing.T) {
 	h := newHarness(t)
 	h.saveRun("j", &Run{ID: "20261224T090000.000Z", RequestID: "mine", Status: statusSucceeded}, nil)
 	h.saveRun("j", &Run{ID: "20261224T100000.000Z", RequestID: "other", Status: statusFailed}, nil)
-	if r, err := h.app.awaitRun("j", "mine", true); err != nil || r.RequestID != "mine" {
+	if r, err := h.app.awaitStart("j", "mine"); err != nil || r.RequestID != "mine" {
 		t.Errorf("got %+v, %v", r, err)
 	}
 }
 
-func TestAwaitRunGivesUp(t *testing.T) {
+func TestAwaitStartGivesUp(t *testing.T) {
 	h := newHarness(t)
 	setStartTimeout(t, 50*time.Millisecond)
-	_, err := h.app.awaitRun("j", "request", true)
+	_, err := h.app.awaitStart("j", "request")
 	if err == nil || !strings.Contains(err.Error(), "did not start") || !strings.Contains(err.Error(), h.app.store.runnerLog("j")) {
 		t.Errorf("got %v", err)
 	}
@@ -60,20 +61,48 @@ func TestAwaitRunnerExitGivesUp(t *testing.T) {
 	}
 }
 
-// A retry must not start a job that replaced the one the user wanted to run.
-func TestStartAgainNeedsItsOwnRequest(t *testing.T) {
-	for request, want := range map[string]int{"": 0, "other": 0, "mine": 1} {
-		h := newHarness(t)
-		h.must("add", "j", "--every", "1h", "--", "true")
-		if request != "" {
-			if err := writeFile(h.app.store.requestFile("j"), []byte(request)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		starts := 0
-		h.launchd.start = func(string) error { starts++; return nil }
-		if err := h.app.startAgain("j", "mine"); err != nil || starts != want {
-			t.Errorf("request %q: %d starts, want %d, %v", request, starts, want, err)
-		}
+// A second `run` must not replace the request of one that launchd has yet to start.
+func TestRunsAtOnceDoNotReplaceEachOther(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "sleep", "1")
+	started := make(chan struct{})
+	h.launchd.start = func(name string) error {
+		h.launchd.wg.Go(func() {
+			time.Sleep(200 * time.Millisecond)
+			_ = h.runner.Exec(name)
+		})
+		close(started)
+		return nil
+	}
+	first := make(chan error, 1)
+	go func() {
+		first <- (&App{store: h.app.store, launchd: h.launchd, out: io.Discard}).dispatch([]string{"run", "j"})
+	}()
+	<-started
+	second := (&App{store: h.app.store, launchd: h.launchd, out: io.Discard}).dispatch([]string{"run", "j"})
+	if second == nil || !strings.Contains(second.Error(), "already running") {
+		t.Errorf("second run: got %v", second)
+	}
+	if err := <-first; err != nil {
+		t.Errorf("first run: got %v", err)
+	}
+}
+
+// After giving up, the job must not run later for a command that has failed.
+func TestRunDropsItsRequestWhenItGivesUp(t *testing.T) {
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "true")
+	setStartTimeout(t, 50*time.Millisecond)
+	h.launchd.start = func(string) error { return nil }
+	h.fails("did not start", "run", "j")
+	if _, err := os.Stat(h.app.store.requestFile("j")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the request was left behind: %v", err)
+	}
+}
+
+func TestAwaitFinishNoticesADeletedRun(t *testing.T) {
+	h := newHarness(t)
+	if r, err := h.app.awaitFinish("j", "20261224T090000.000Z"); err == nil {
+		t.Errorf("got %+v", r)
 	}
 }
