@@ -96,7 +96,7 @@ func (h *harness) do(args ...string) (string, error) {
 	h.Helper()
 	var out bytes.Buffer
 	app := *h.app
-	app.out = &out
+	app.out, app.err = &out, &out
 	err := app.dispatch(args)
 	h.launchd.wg.Wait()
 	return out.String(), err
@@ -672,7 +672,7 @@ func TestScheduledAgentCannotChangeJobs(t *testing.T) {
 	h := newHarness(t)
 	h.must("add", "j", "--every", "1h", "--", "true")
 	t.Setenv(agentRunEnv, "1")
-	for _, args := range [][]string{{"add", "k", "--every", "1h", "--", "true"}, {"run", "j"}, {"pause", "j"}, {"resume", "j"}, {"rm", "j"}} {
+	for _, args := range [][]string{{"add", "k", "--every", "1h", "--", "true"}, {"update", "j", "--every", "2h"}, {"run", "j"}, {"pause", "j"}, {"resume", "j"}, {"rm", "j"}} {
 		if _, err := h.do(args...); err == nil {
 			t.Errorf("%q was allowed", args)
 		}
@@ -691,7 +691,7 @@ func TestJobCannotChangeItself(t *testing.T) {
 	defer lock.Close()
 	t.Setenv(jobEnvName, "j")
 	t.Setenv(runEnvName, id)
-	for _, args := range [][]string{{"add", "j", "--every", "2h", "--", "true"}, {"pause", "j"}, {"rm", "j"}} {
+	for _, args := range [][]string{{"add", "j", "--every", "2h", "--", "true"}, {"update", "j", "--every", "2h"}, {"pause", "j"}, {"rm", "j"}} {
 		if _, err := h.do(args...); err == nil || !strings.Contains(err.Error(), "itself") {
 			t.Errorf("%q: %v", args, err)
 		}
@@ -750,6 +750,7 @@ func TestAddRejects(t *testing.T) {
 		"add j --every 1h --claude hi --max-budget-usd -1",
 		"add j --every 1h --env novalue -- true",
 		"add j --every 1h --env =x -- true",
+		"add j --every 1h --env K=*** -- true",
 		"add j --every 1h --timeout -1s -- true",
 		"add j --every 1h --timeout 1500ms -- true",
 		"bogus",

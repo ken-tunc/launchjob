@@ -67,6 +67,15 @@ func TestE2E(t *testing.T) {
 	expect(0, "active", "resume", "e2e-script")
 	expect(0, "hi world", "run", "e2e-script")
 
+	// Updating keeps what is not named, and a job can resume another one.
+	expect(0, "cron 30 6 * * *", "update", "e2e-script", "--cron", "30 6 * * *")
+	expect(0, "hi world", "run", "e2e-script")
+	expect(0, "paused", "pause", "e2e-script")
+	expect(0, "paused", "update", "e2e-script", "--timeout", "5m")
+	add("e2e-resume", "--at", "+1h", "--notify", "never", "--", bin, "resume", "e2e-script")
+	expect(0, "active", "run", "e2e-resume")
+	expect(0, "hi world", "run", "e2e-script")
+
 	// Replacing a running job stops it and records why.
 	add("e2e-replace", "--every", "1h", "--notify", "never", "--", "sleep", "300")
 	expect(0, "running", "run", "e2e-replace", "--no-wait")

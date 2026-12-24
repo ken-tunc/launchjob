@@ -30,6 +30,8 @@ func TestMainReportsErrors(t *testing.T) {
 		{"", 2, "", "launchjob schedules"},
 		{"help", 0, "launchjob schedules", ""},
 		{"--help", 0, "launchjob schedules", ""},
+		{"add --help", 0, "launchjob schedules", ""},
+		{"status -h", 0, "launchjob schedules", ""},
 		{"skill", 0, "---\n", ""},
 		{"skill extra", 2, "", "launchjob: skill takes 0 job name(s)"},
 		{"skill extra --json", 2, `{"error":"skill takes 0 job name(s)`, ""},
@@ -98,6 +100,7 @@ func TestCommandsNeedAnExistingJob(t *testing.T) {
 	for _, command := range []string{"run", "pause", "resume", "rm", "status", "logs", "result"} {
 		h.fails("missing", command, "missing")
 	}
+	h.fails(`no job named "missing"`, "update", "missing", "--every", "1h")
 }
 
 // If launchd keeps the job, launchjob must keep it too: a job that still runs

@@ -63,6 +63,7 @@ type Run struct {
 	DurationSeconds float64    `json:"duration_seconds,omitempty"`
 	ExitCode        *int       `json:"exit_code,omitempty"`
 	Error           string     `json:"error,omitempty"`
+	Hint            string     `json:"hint,omitempty"` // worked out when read, never stored
 	Claude          *ClaudeRun `json:"claude,omitempty"`
 }
 
@@ -247,7 +248,35 @@ func (s *Store) loadRun(name, id string) (*Run, error) {
 			r.Error = "the runner stopped without recording a result (crash, forced kill or power loss)"
 		}
 	}
+	if r.Status == statusRunning {
+		elapsed := time.Since(r.StartedAt)
+		r.DurationSeconds = elapsed.Round(time.Millisecond).Seconds()
+		if elapsed >= silentAfter && s.silent(name, id) {
+			r.Hint = silentHint
+			if r.Claude != nil {
+				r.Hint = silentClaudeHint
+			}
+		}
+	}
 	return &r, nil
+}
+
+// silentAfter is how long a run may print nothing before readers get a hint.
+const silentAfter = time.Minute
+
+const (
+	silentHint       = "no output yet; if this is unexpected, macOS may be waiting for someone to answer a permission dialog on the screen"
+	silentClaudeHint = "no output yet, which is normal until a --claude job ends; if it takes unexpectedly long, macOS may be waiting for someone to answer a permission dialog on the screen"
+)
+
+// silent reports whether a run has printed nothing so far.
+func (s *Store) silent(name, id string) bool {
+	for _, file := range []string{"stdout.log", "stderr.log"} {
+		if info, err := os.Stat(filepath.Join(s.runDir(name, id), file)); err == nil && info.Size() > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // runs returns up to limit runs, newest first. A limit of 0 returns all.
