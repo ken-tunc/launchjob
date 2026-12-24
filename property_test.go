@@ -311,6 +311,59 @@ func TestAddKeepsTheCommandAsGiven(t *testing.T) {
 	})
 }
 
+// job.json must give the runner exactly what add accepted, or add must refuse it.
+func TestAcceptedJobsSurviveSaving(t *testing.T) {
+	fakeClaude(t, "true")
+	store := &Store{t.TempDir()}
+	rapid.Check(t, func(t *rapid.T) {
+		// Usually valid, and otherwise with a byte that no UTF-8 text contains.
+		text := rapid.Custom(func(t *rapid.T) string {
+			s := rapid.String().Draw(t, "text")
+			if rapid.IntRange(0, 9).Draw(t, "broken") == 9 {
+				s += "\xff"
+			}
+			return s
+		})
+		texts := []string{text.Draw(t, "env")}
+		args := []string{"j", "--every", "1h", "--env", "K=" + texts[0]}
+		if rapid.Bool().Draw(t, "claude") {
+			prompt, model, tool := text.Draw(t, "prompt"), text.Draw(t, "model"), rapid.SampledFrom([]string{"Read", "Bash(echo \xff)"}).Draw(t, "tool")
+			texts = append(texts, prompt, model, tool)
+			args = append(args, "--claude", "x"+prompt, "--model="+model, "--allow-tools", tool) // a separate "--" would end the flags
+		} else {
+			command := rapid.SliceOfN(text, 0, 3).Draw(t, "arguments")
+			texts = append(texts, command...)
+			args = append(append(args, "--", "true"), command...)
+		}
+		valid := !slices.ContainsFunc(texts, func(s string) bool { return !utf8.ValidString(s) })
+		name, o, err := (&App{}).parseAdd(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		job, err := o.job(name, time.Now().Round(0)) // JSON has no monotonic clock
+		if (err == nil) != valid {
+			t.Fatalf("valid text: %t, got %v", valid, err)
+		}
+		if err != nil {
+			return
+		}
+		if err := store.saveJob(job); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := store.loadJob(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !saved.CreatedAt.Equal(job.CreatedAt) {
+			t.Fatalf("created at %s, want %s", saved.CreatedAt, job.CreatedAt)
+		}
+		saved.CreatedAt = job.CreatedAt // the time zone may be written differently
+		if !reflect.DeepEqual(saved, job) {
+			t.Fatalf("got %+v\nwant %+v", saved, job)
+		}
+	})
+}
+
 func TestAddReadsFlagsInAnyOrder(t *testing.T) {
 	h := newHarness(t)
 	fakeClaude(t, "true")
