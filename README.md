@@ -15,7 +15,7 @@ launchjob result morning-review   # the agent's final answer
 brew install ken-tunc/tap/launchjob
 ```
 
-Homebrew builds it from source. `brew upgrade launchjob` updates it, and the jobs you have added keep working.
+`brew upgrade launchjob` updates it, and the jobs you have added keep working.
 
 You can also use `go install github.com/ken-tunc/launchjob@latest`. Make sure `$(go env GOPATH)/bin` is on your PATH.
 
@@ -112,6 +112,16 @@ rapid is only used by tests. The launchjob binary has no dependencies outside th
 ### GitHub Actions
 
 GitHub Actions are locked in `.github/workflows/actions.lock`. After changing a `uses:` line, run `gh actions-lock` ([gh-actions-lock](https://github.com/github/gh-actions-lock)) and commit the result; CI checks it.
+
+### Releases
+
+Every merge to `main` refreshes the notes of the draft release **launchjob (unreleased)**. To cut a release, run the release workflow on `main` with the part of the version to raise:
+
+```sh
+gh workflow run release.yml -f bump=patch   # or minor, major
+```
+
+It builds the binaries and publishes `v<version>`. [ken-tunc/homebrew-tap](https://github.com/ken-tunc/homebrew-tap) looks for a new release every day, and updates the formula once the new version installs and runs a job on macOS. Run its workflow by hand to update at once.
 
 ### Specification in Lean
 

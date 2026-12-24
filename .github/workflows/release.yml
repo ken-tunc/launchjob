@@ -1,0 +1,105 @@
+name: release
+
+# A push to main only refreshes the draft release "launchjob (unreleased)", which
+# gathers the notes of what the next release will carry.
+#
+# Running this workflow by hand on main cuts a release: it raises the version of the
+# newest tag by the part asked for, builds the binaries and publishes them as
+# v<version>. The tag is the only place that holds the version. The Homebrew tap
+# picks up new releases by itself.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: The part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+permissions: {}
+# Queued, not cancelled: a merge must not kill a release halfway.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+jobs:
+  draft:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # Recreated rather than edited. If someone published the draft by hand, there is
+      # an `unreleased` tag too, and creating the next draft would fail.
+      - run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | select(.tag_name == "unreleased") | .id' |
+            while read -r id; do gh api -X DELETE "repos/$GH_REPO/releases/$id"; done
+          gh api -X DELETE "repos/$GH_REPO/git/refs/tags/unreleased" > /dev/null 2>&1 || true
+
+          previous=$(gh api "repos/$GH_REPO/releases" --jq '[.[] | select(.draft | not)][0].tag_name // empty')
+          {
+            echo "> What \`main\` holds at $GITHUB_SHA beyond the latest release."
+            echo "> Run the release workflow on \`main\` to publish it."
+            echo
+            gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name=unreleased -f target_commitish="$GITHUB_SHA" \
+              ${previous:+-f previous_tag_name="$previous"} --jq .body
+          } > notes.md
+          gh release create unreleased --draft --target "$GITHUB_SHA" --title "launchjob (unreleased)" --notes-file notes.md
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - id: version
+        run: |
+          set -euo pipefail
+          current=$(git ls-remote --tags --refs origin 'v*' | sed -nE 's|.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$|\1|p' | sort -V | tail -1)
+          IFS=. read -r major minor patch <<< "${current:-0.0.0}"
+          case "$BUMP" in
+            major) version=$((major + 1)).0.0 ;;
+            minor) version=$major.$((minor + 1)).0 ;;
+            patch) version=$major.$minor.$((patch + 1)) ;;
+          esac
+          echo "Releasing v$version after ${current:-nothing}."
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+        env:
+          BUMP: ${{ inputs.bump }}
+      # Compiling runs none of the repository's code, so it can share a job with the
+      # token that publishes. Go signs the arm64 binary, which macOS requires, even
+      # on Linux.
+      - run: |
+          set -euo pipefail
+          mkdir dist
+          for arch in arm64 amd64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath -ldflags "-s -w" -o launchjob .
+            tar -czf "dist/launchjob-darwin-$arch.tar.gz" launchjob LICENSE
+          done
+      # Published only once the binaries are attached. Publishing makes the tag. A
+      # draft of the same version is left over from a run that failed halfway.
+      - run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/releases" --paginate \
+            --jq '.[] | select(.draft and (.tag_name == "v" + env.VERSION or .tag_name == "unreleased")) | .id' |
+            while read -r id; do gh api -X DELETE "repos/$GH_REPO/releases/$id"; done
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "launchjob v$VERSION" --generate-notes dist/*
+          gh release edit "v$VERSION" --draft=false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
