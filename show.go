@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,13 +48,16 @@ func (a *App) view(job *Job) (*jobView, error) {
 	return v, nil
 }
 
+// hiddenValue is shown in place of what was given with --env.
+const hiddenValue = "***"
+
 // hideEnv masks the values given with --env, which may be secrets, so that they
 // do not end up in terminals or agent transcripts.
 func hideEnv(env map[string]string) map[string]string {
 	out := make(map[string]string, len(env))
 	for k, v := range env {
 		if !slices.Contains(savedEnv, k) {
-			v = "***"
+			v = hiddenValue
 		}
 		out[k] = v
 	}
@@ -118,6 +122,15 @@ func (a *App) show(job *Job) error {
 		row("command", "%q", job.Command)
 	}
 	row("cwd", "%s", job.Cwd)
+	var names []string
+	for _, k := range slices.Sorted(maps.Keys(job.Env)) {
+		if !slices.Contains(savedEnv, k) {
+			names = append(names, k)
+		}
+	}
+	if len(names) > 0 {
+		row("env", "%s (values hidden)", strings.Join(names, ", "))
+	}
 	timeout := "none"
 	if job.TimeoutSeconds > 0 {
 		timeout = (time.Duration(job.TimeoutSeconds) * time.Second).String()
@@ -127,6 +140,9 @@ func (a *App) show(job *Job) error {
 	if len(v.RecentRuns) == 0 {
 		fmt.Fprintf(a.out, "\nno runs yet; `launchjob run %s` runs it now\n", job.Name)
 		return nil
+	}
+	if v.LastRun != nil && v.LastRun.Hint != "" {
+		row("hint", "%s", v.LastRun.Hint)
 	}
 	fmt.Fprintln(a.out)
 	w := tabwriter.NewWriter(a.out, 0, 0, 2, ' ', 0)
@@ -171,6 +187,9 @@ func (a *App) showOutput(job *Job, r *Run, lines int) error {
 	fmt.Fprintf(a.out, "run %s: %s, %.1fs\n", r.ID, r.summary(), r.DurationSeconds)
 	if r.Error != "" {
 		fmt.Fprintf(a.out, "error: %s\n", r.Error)
+	}
+	if r.Hint != "" {
+		fmt.Fprintf(a.out, "hint: %s\n", r.Hint)
 	}
 	if r.Claude != nil {
 		fmt.Fprintf(a.out, "session: %s\n", r.Claude.SessionID)

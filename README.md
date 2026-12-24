@@ -29,6 +29,7 @@ launchjob skill > ~/.claude/skills/launchjob/SKILL.md
 | Command | What it does |
 | --- | --- |
 | `add <name> <schedule> [options] -- <command>` | Register a job, replacing any job with the same name |
+| `update <name> [schedule] [options] [-- <command>]` | Change only what is given and keep the rest |
 | `run <name> [--no-wait]` | Run it now |
 | `list` / `status <name>` | Next run, last result and recent history |
 | `logs <name> [--run ID] [--lines N]` | Standard output and standard error |
@@ -38,7 +39,7 @@ launchjob skill > ~/.claude/skills/launchjob/SKILL.md
 
 Every command accepts `--json`. `launchjob help` lists all options.
 
-Give exactly one schedule:
+Give exactly one schedule (`update` also works without one):
 
 - `--cron "0 9 * * 1-5"`: in the Mac's local time
   - If both day fields are given, the job runs when either matches, as in other crons. A full range such as `1-31` counts as given, so `0 0 1-31 * 1` runs every day; only a field starting with `*` leaves the choice to the other one
@@ -52,8 +53,9 @@ Give exactly one schedule:
 - **Timeout:** one hour by default. The job is stopped along with its child processes.
 - **Notifications:** ordinary jobs send a macOS notification when they fail, and `--claude` jobs send one every time. Change this with `--notify`.
 - **Sleep and power-off:** `--cron` times missed during sleep run once on wake, and times missed while powered off or logged out are skipped. `--every` skips intervals that pass during sleep and starts counting again at every login, so use `--cron` for intervals of a day or more. A missed `--at` runs at the next wake or login.
-- **Changing a running job:** `add`, `pause` and `rm` stop the current run. A job cannot use them on itself.
-- **Changing a job from two places at once:** `add`, `run`, `pause`, `resume` and `rm` take turns when they are about the same job, so the result is as if they had come one after the other. A command that has waited for a minute gives up without changing anything.
+- **Updating a job:** `update` keeps everything you do not name, including the `PATH` from `add`, `--env` values and the history. A paused job stays paused. A one-shot job that has run needs a new `--at`.
+- **Changing a running job:** `add`, `update`, `pause` and `rm` stop the current run. A job cannot use them on itself.
+- **Changing a job from two places at once:** `add`, `update`, `run`, `pause`, `resume` and `rm` take turns when they are about the same job, so the result is as if they had come one after the other. A command that has waited for a minute gives up without changing anything.
 - **Storage:** the last 50 runs of each job are kept in `~/.launchjob`. Prompts and `--env` values are stored in plain text, readable only by you. `--json` output shows `--env` values as `***`.
 
 ## `--claude` jobs
@@ -75,7 +77,7 @@ Give exactly one schedule:
 - **Run `launchjob run` once after adding a job.** It uses the same launchd environment as the scheduled runs.
 - **`Not logged in`:** Claude Code started by launchd sometimes cannot read its credentials from the keychain. One way around this is to create a token with `claude setup-token` and pass it with `--env CLAUDE_CODE_OAUTH_TOKEN=...`.
 - **No notifications:** they are sent through `osascript`, so allow Script Editor under Notifications in System Settings.
-- **A timeout with no output, or `Operation not permitted`:** background processes cannot read files in Documents, Desktop or Downloads until macOS allows it. This also applies when `~/.claude` or `~/.config/git` is a symlink to dotfiles in one of those folders. If a permission dialog appears during `launchjob run`, allow it. Waiting for the answer counts toward `--timeout`. If none appears, you can add `launchjob` to Full Disk Access under Privacy & Security in System Settings, though that covers the whole Mac. Rebuilding launchjob may require granting access again.
+- **A run that hangs or times out with no output, or `Operation not permitted`:** background processes cannot read files in Documents, Desktop or Downloads until macOS allows it. This also applies when `~/.claude` or `~/.config/git` is a symlink to dotfiles in one of those folders. If a permission dialog appears during `launchjob run`, allow it. Waiting for the answer counts toward `--timeout`. If none appears, you can add `launchjob` to Full Disk Access under Privacy & Security in System Settings, though that covers the whole Mac. Rebuilding launchjob may require granting access again.
 
 ## Development
 
@@ -127,4 +129,4 @@ The proofs are about a model of the Go code. `spec_test.go` checks that the two 
 LAUNCHJOB_SPEC="$PWD/lean/.lake/build/bin/spec" go test -count=1 -run MatchesSpec .   # -count=1: Go would cache the result
 ```
 
-launchd itself is assumed to behave as described at the top of `lean/LaunchJob/Lifecycle.lean`. Daylight saving and the displayed next run are not covered.
+`update` is not part of the model; ordinary tests cover it. launchd itself is assumed to behave as described at the top of `lean/LaunchJob/Lifecycle.lean`. Daylight saving and the displayed next run are not covered.

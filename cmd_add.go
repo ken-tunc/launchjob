@@ -41,8 +41,8 @@ func (a *App) add(args []string) error {
 	if err != nil {
 		return err
 	}
-	if strings.Contains(a.executable, "/go-build") {
-		return errors.New("launchd needs a permanent launchjob binary; use `go install` instead of `go run`")
+	if err := a.checkPermanent(); err != nil {
+		return err
 	}
 	unlock, err := a.store.lockJob(name)
 	if err != nil {
@@ -52,12 +52,25 @@ func (a *App) add(args []string) error {
 	return a.register(job)
 }
 
+// checkPermanent refuses to register a binary that `go run` deletes afterwards.
+func (a *App) checkPermanent() error {
+	if strings.Contains(a.executable, "/go-build") {
+		return errors.New("launchd needs a permanent launchjob binary; use `go install` instead of `go run`")
+	}
+	return nil
+}
+
 func (a *App) parseAdd(args []string) (string, *addOptions, error) {
+	return a.parseOptions("add", args)
+}
+
+// parseOptions reads the command line of add or update.
+func (a *App) parseOptions(command string, args []string) (string, *addOptions, error) {
 	o := &addOptions{set: map[string]bool{}, env: map[string]string{}}
 	if i := slices.Index(args, "--"); i >= 0 {
 		args, o.command = args[:i], args[i+1:]
 	}
-	fs := newFlags("add")
+	fs := newFlags(command)
 	fs.StringVar(&o.cron, "cron", "", "")
 	fs.StringVar(&o.every, "every", "", "")
 	fs.StringVar(&o.at, "at", "", "")
@@ -68,6 +81,9 @@ func (a *App) parseAdd(args []string) (string, *addOptions, error) {
 		k, v, ok := strings.Cut(s, "=")
 		if !ok || k == "" {
 			return errors.New("want KEY=VALUE")
+		}
+		if v == hiddenValue {
+			return fmt.Errorf("%s only stands for the hidden value of %s; to keep that value, use `launchjob update` without this option", hiddenValue, k)
 		}
 		o.env[k] = v
 		return nil
@@ -99,15 +115,11 @@ func (o *addOptions) job(name string, now time.Time) (*Job, error) {
 	if job.Schedule, err = parseSchedule(o.set, o.cron, o.every, o.at, now); err != nil {
 		return nil, usageError{err}
 	}
-	if o.timeout < 0 || o.timeout%time.Second != 0 {
-		return nil, usagef("--timeout must be in whole seconds, or 0 for no limit")
-	}
-	job.TimeoutSeconds = int(o.timeout / time.Second)
-	if job.Cwd, err = filepath.Abs(o.cwd); err != nil {
+	if job.TimeoutSeconds, err = o.timeoutSeconds(); err != nil {
 		return nil, err
 	}
-	if info, err := os.Stat(job.Cwd); err != nil || !info.IsDir() {
-		return nil, fmt.Errorf("working directory %s does not exist", job.Cwd)
+	if job.Cwd, err = o.directory(); err != nil {
+		return nil, err
 	}
 	// launchd starts jobs with a minimal PATH and no locale.
 	for _, k := range savedEnv {
@@ -127,6 +139,24 @@ func (o *addOptions) job(name string, now time.Time) (*Job, error) {
 		return nil, err
 	}
 	return job, checkText(job)
+}
+
+func (o *addOptions) timeoutSeconds() (int, error) {
+	if o.timeout < 0 || o.timeout%time.Second != 0 {
+		return 0, usagef("--timeout must be in whole seconds, or 0 for no limit")
+	}
+	return int(o.timeout / time.Second), nil
+}
+
+func (o *addOptions) directory() (string, error) {
+	dir, err := filepath.Abs(o.cwd)
+	if err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("working directory %s does not exist", dir)
+	}
+	return dir, nil
 }
 
 // checkText refuses text that job.json cannot hold. Encoding it as JSON would
@@ -161,20 +191,15 @@ func (o *addOptions) claudeJob(cwd string) (*ClaudeOptions, error) {
 	if len(o.command) > 0 {
 		return nil, usagef("use either --claude or -- <command>, not both")
 	}
-	if strings.TrimSpace(c.Prompt) == "" {
-		return nil, usagef("--claude needs a prompt")
+	if isBlank(c.Prompt) {
+		return nil, errNoPrompt
 	}
-	// Without the flag the budget is 0, which means no limit. NaN is not > 0, and
-	// job.json cannot hold an infinite number.
-	if c.MaxTurns < 1 || o.set["max-budget-usd"] && !(c.MaxBudgetUSD > 0) || math.IsInf(c.MaxBudgetUSD, 0) {
-		return nil, usagef("--max-turns and --max-budget-usd must be positive and finite")
+	if err := o.checkClaudeOptions(); err != nil {
+		return nil, err
 	}
 	var err error
 	if c.Path, err = resolveCommand("claude", cwd); err != nil {
 		return nil, err
-	}
-	if o.set["allow-tools"] && len(c.AllowTools) == 0 {
-		return nil, usagef("--allow-tools is empty")
 	}
 	// Without this, Claude Code would read the settings in ~/.claude instead
 	// of the ones the user works with.
@@ -184,15 +209,43 @@ func (o *addOptions) claudeJob(cwd string) (*ClaudeOptions, error) {
 	return c, nil
 }
 
-func (o *addOptions) commandJob(cwd string) ([]string, error) {
+var errNoPrompt = usagef("--claude needs a prompt")
+
+func isBlank(s string) bool { return strings.TrimSpace(s) == "" }
+
+func (o *addOptions) checkClaudeOptions() error {
+	c := o.claude
+	// Without the flag the budget is 0, which means no limit. NaN is not > 0, and
+	// job.json cannot hold an infinite number.
+	if c.MaxTurns < 1 || o.set["max-budget-usd"] && !(c.MaxBudgetUSD > 0) || math.IsInf(c.MaxBudgetUSD, 0) {
+		return usagef("--max-turns and --max-budget-usd must be positive and finite")
+	}
+	if o.set["allow-tools"] && len(c.AllowTools) == 0 {
+		return usagef("--allow-tools is empty")
+	}
+	return nil
+}
+
+func (o *addOptions) refuseClaudeOptions() error {
 	for _, f := range []string{"allow-tools", "unrestricted", "max-turns", "max-budget-usd", "model"} {
 		if o.set[f] {
-			return nil, usagef("--%s only applies to --claude jobs", f)
+			return usagef("--%s only applies to --claude jobs", f)
 		}
+	}
+	return nil
+}
+
+func (o *addOptions) commandJob(cwd string) ([]string, error) {
+	if err := o.refuseClaudeOptions(); err != nil {
+		return nil, err
 	}
 	if len(o.command) == 0 {
 		return nil, usagef("nothing to run: end with -- <command>, or use --claude \"<prompt>\"")
 	}
+	return o.resolvedCommand(cwd)
+}
+
+func (o *addOptions) resolvedCommand(cwd string) ([]string, error) {
 	path, err := resolveCommand(o.command[0], cwd)
 	if err != nil {
 		return nil, err

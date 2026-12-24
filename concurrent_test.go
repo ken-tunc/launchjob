@@ -83,6 +83,9 @@ func (c *concurrentJob) do(command string, l *pausingLaunchd) error {
 	if text, ok := strings.CutPrefix(command, "add "); ok {
 		args = []string{"add", "j", "--every", "1h", "--notify", "never", "--", "echo", text}
 	}
+	if text, ok := strings.CutPrefix(command, "update "); ok {
+		args = []string{"update", "j", "--", "echo", text}
+	}
 	return (&App{store: c.store, launchd: l, executable: "/usr/local/bin/launchjob", out: io.Discard}).dispatch(args)
 }
 
@@ -125,7 +128,7 @@ func (c *concurrentJob) describe() string {
 func TestConcurrentCommandsTakeTurns(t *testing.T) {
 	t.Setenv(agentRunEnv, "")
 	t.Setenv(jobEnvName, "")
-	commands := []string{"add new", "run", "pause", "resume", "rm"}
+	commands := []string{"add new", "update new", "run", "pause", "resume", "rm"}
 	// A group, so that the settings above last until the parallel tests are done.
 	t.Run("all", func(t *testing.T) {
 		for _, state := range []string{"no job", stateActive, statePaused} {

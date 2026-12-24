@@ -9,7 +9,7 @@ Use `launchjob` instead of editing plists or calling `launchctl` or `crontab` di
 
 ## Add a job
 
-1. Run `launchjob list --json` to see whether a similar job exists. `add` replaces a job with the same name.
+1. Run `launchjob list --json` to see whether a similar job exists. `add` replaces a job with the same name; to change one, see below.
 2. Add it with exactly one of `--cron`, `--every` and `--at`.
 
    ```sh
@@ -22,6 +22,19 @@ Use `launchjob` instead of editing plists or calling `launchctl` or `crontab` di
 4. Tell the user the job's name, its next run and the result of the check.
 
 `run` waits for the job to finish and returns its exit code. For a long job, start it with `--no-wait` and follow it with `status`. The job continues even if a waiting `run` is interrupted.
+
+If a run stays silent for longer than expected, macOS may be waiting for an answer to a permission dialog. `run`, `status` and `logs` show a `hint` when that is possible. Do not answer the dialog or change any settings; ask the user to look at the screen.
+
+## Change a job
+
+`update` changes only what you give and keeps the rest, including hidden `--env` values, the history and whether the job is paused. Do not `add` the job again for this.
+
+```sh
+launchjob update backup --cron "30 6 * * 1-5"
+launchjob update morning-review --allow-tools "Read,Edit" --timeout 2h
+```
+
+If you changed what the job does, and not only when, check it with `run` as above.
 
 ## Command or prompt
 
@@ -36,13 +49,13 @@ A `--claude` job runs unattended:
 
 ## Investigate a failure
 
-1. Look at `status`, `error` and `exit_code` under `last_run` in `launchjob status <name> --json`. If `claude.denied_tools` is present, the job lacks permissions.
+1. Look at `status`, `error` and `exit_code` under `last_run` in `launchjob status <name> --json`. If `claude.denied_tools` is present, the job lacks permissions, even if `status` is `succeeded`.
 2. Read the output with `launchjob logs <name>`. Use `--run <ID>` for an earlier run.
-3. Fix the job, `add` it again and check it with `run`. `--json` shows the values of `--env` variables as `***`; ask the user for them if you need to pass them again.
+3. Fix the job with `update` and check it with `run`. `--json` shows the values of `--env` variables as `***`. `update` keeps them, so you do not need to know them.
 
-- `timed_out`: raise `--timeout` or make the job lighter. If there was no output, macOS may have been waiting for permission to access a folder such as Documents. Do not change any settings; ask the user to watch for a dialog while you `run` it again.
+- `timed_out`: raise `--timeout` or make the job lighter. If there was no output, macOS may have been waiting for permission to access a folder such as Documents. Ask the user to watch for a dialog while you `run` it again.
 - `interrupted`: the job was stopped midway because it was changed, the user logged out or the Mac lost power.
-- Command not found: jobs use the PATH from when they were added. Add the job again from a shell that can find the command.
+- Command not found: jobs use the PATH from when they were added. Pass a PATH that has the command with `launchjob update <name> --env PATH=...`. If the job's own program has moved, give its command (`-- <command>`) or prompt (`--claude "<prompt>"`) to `update` again, which looks the program up again.
 
 ## When a job did not run on time
 
@@ -50,4 +63,11 @@ A `--claude` job runs unattended:
 
 ## Stop or delete
 
-Use `pause` and `resume` to stop and restart a job. `rm` also deletes the history, so use it only when the user asks to delete the job. `add`, `pause` and `rm` stop a run in progress.
+Use `pause` and `resume` to stop and restart a job. `rm` also deletes the history, so use it only when the user asks to delete the job. `add`, `update`, `pause` and `rm` stop a run in progress.
+
+To stop a job until a date, pause it now and add a one-time job that resumes it before the first run that should happen again. Leave some time in between, because the Mac may be asleep or off. `add` saves the full path of `launchjob`, so the plain name is enough. `--cwd ~` matters: in a project under Documents, the job could wait for a permission dialog that nobody answers.
+
+```sh
+launchjob pause morning-review
+launchjob add morning-review-resume --at "2027-01-03 12:00" --cwd ~ -- launchjob resume morning-review
+```

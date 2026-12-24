@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -33,9 +35,13 @@ func TestMainReportsErrors(t *testing.T) {
 		{"skill", 0, "---\n", ""},
 		{"skill extra", 2, "", "launchjob: skill takes 0 job name(s)"},
 		{"skill extra --json", 2, `{"error":"skill takes 0 job name(s)`, ""},
+		{"add --help", 0, "launchjob schedules", ""}, // skipped without launchd
 		{"status missing", 1, "", "launchjob: "},
 		{"status missing --json", 1, `{"error":"`, ""},
 	} {
+		if c.line == "add --help" && runtime.GOOS != "darwin" {
+			continue
+		}
 		cmd := exec.Command(os.Args[0], strings.Fields(c.line)...)
 		// Without GOCOVERDIR, a binary built with -cover prints a warning.
 		cmd.Env = append(os.Environ(), testMainEnv+"=1", "HOME="+home, "LAUNCHJOB_HOME="+home, "GOCOVERDIR="+coverage)
@@ -87,6 +93,17 @@ func TestParseReadsTheJobName(t *testing.T) {
 	}
 }
 
+func TestEveryCommandKnowsHelp(t *testing.T) {
+	for _, line := range []string{"add --help", "update j -h", "status -h", "list --help"} {
+		if err := (&App{}).dispatch(strings.Fields(line)); !errors.Is(err, flag.ErrHelp) {
+			t.Errorf("%s: %v", line, err)
+		}
+	}
+	// Behind "--", it belongs to the command.
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "true", "--help")
+}
+
 func TestUnknownCommandIsAUsageError(t *testing.T) {
 	if err := (&App{}).dispatch([]string{"bogus"}); !errors.As(err, new(usageError)) {
 		t.Errorf("got %v", err)
@@ -98,6 +115,7 @@ func TestCommandsNeedAnExistingJob(t *testing.T) {
 	for _, command := range []string{"run", "pause", "resume", "rm", "status", "logs", "result"} {
 		h.fails("missing", command, "missing")
 	}
+	h.fails(`no job named "missing"`, "update", "missing", "--every", "1h")
 }
 
 // If launchd keeps the job, launchjob must keep it too: a job that still runs

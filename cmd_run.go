@@ -129,8 +129,12 @@ func (a *App) awaitStart(name, request string) (*Run, error) {
 }
 
 func (a *App) awaitFinish(name, id string) (*Run, error) {
-	for ; ; time.Sleep(100 * time.Millisecond) {
+	for hinted := false; ; time.Sleep(100 * time.Millisecond) {
 		r, err := a.store.loadRun(name, id)
+		if err == nil && r.Hint != "" && !hinted {
+			hinted = true
+			fmt.Fprintf(a.err, "launchjob: run %s: %s\n", id, r.Hint)
+		}
 		if err != nil || r.Status != statusRunning {
 			return r, err
 		}

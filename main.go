@@ -15,6 +15,8 @@ const usage = `launchjob schedules commands and Claude Code prompts on macOS (la
 
   launchjob add <name> <schedule> [options] -- <command> [args...]
   launchjob add <name> <schedule> [options] --claude "<prompt>"
+  launchjob update <name> [schedule] [options] [-- <command>...]
+                                          change only what is given; keep the rest
   launchjob run <name> [--no-wait]        run now, under launchd, and show the output
   launchjob list                          all jobs with next and last run
   launchjob status <name>                 one job in detail, with recent runs
@@ -25,7 +27,7 @@ const usage = `launchjob schedules commands and Claude Code prompts on macOS (la
 
 Every command accepts --json. Adding an existing name replaces that job.
 
-Schedule (exactly one):
+Schedule (exactly one; optional for update):
   --cron "0 9 * * 1-5"   minute hour day-of-month month day-of-week, local time
   --every 30m            fixed interval, at least 1m
   --at "15:04"           once; also "+30m" or "2026-01-31 15:04"
@@ -68,6 +70,8 @@ const (
 
 type usageError struct{ error }
 
+func (e usageError) Unwrap() error { return e.error }
+
 func usagef(format string, a ...any) error { return usageError{fmt.Errorf(format, a...)} }
 
 // exitError makes the process exit with a job's own exit code.
@@ -80,6 +84,7 @@ type App struct {
 	launchd    Launchd
 	executable string
 	out        io.Writer
+	err        io.Writer // remarks while a command is still waiting
 	json       bool
 }
 
@@ -94,6 +99,10 @@ func main() {
 		return
 	}
 	if err := start(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Print(usage)
+			return
+		}
 		var code exitError
 		if errors.As(err, &code) {
 			os.Exit(int(code))
@@ -136,7 +145,7 @@ func start(args []string) error {
 	if err != nil {
 		return err
 	}
-	return (&App{store: store, launchd: launchd, executable: exe, out: os.Stdout}).dispatch(args)
+	return (&App{store: store, launchd: launchd, executable: exe, out: os.Stdout, err: os.Stderr}).dispatch(args)
 }
 
 func (a *App) dispatch(args []string) error {
@@ -146,6 +155,7 @@ func (a *App) dispatch(args []string) error {
 		changes bool
 	}{
 		"add":    {a.add, true},
+		"update": {a.update, true},
 		"run":    {a.run, true},
 		"pause":  {a.pause, true},
 		"resume": {a.resume, true},
