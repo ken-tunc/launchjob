@@ -93,6 +93,10 @@ func TestJobExplainsWhatIsWrong(t *testing.T) {
 		{"--every 1h --claude hi --max-budget-usd -1", "must be positive", true},
 		{"--every 1h --claude hi --max-budget-usd 0", "must be positive", true},
 		{"--every 1h --claude hi --max-budget-usd NaN", "must be positive", true},
+		{"--every 1h --claude hi --max-budget-usd inf", "must be positive", true},
+		{"--every 1h -- echo caf\xe9", "not valid UTF-8", true},
+		{"--every 1h --env K=\xe9 -- true", `variable "K" is not valid UTF-8`, true},
+		{"--every 1h --claude caf\xe9", "not valid UTF-8", true},
 		{"--every 1h --claude hi --allow-tools ,", "--allow-tools is empty", true},
 		{"--every 1h --notify sometimes -- true", "--notify must be", true},
 	} {

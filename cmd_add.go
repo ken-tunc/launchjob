@@ -4,12 +4,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // configDirEnv moves Claude Code's settings away from ~/.claude.
@@ -124,7 +126,27 @@ func (o *addOptions) job(name string, now time.Time) (*Job, error) {
 	if job.Notify, err = o.notifyWhen(); err != nil {
 		return nil, err
 	}
-	return job, nil
+	return job, checkText(job)
+}
+
+// checkText refuses text that job.json cannot hold. Encoding it as JSON would
+// silently replace the bytes that are not UTF-8.
+func checkText(job *Job) error {
+	text := append([]string{job.Cwd}, job.Command...)
+	if c := job.Claude; c != nil {
+		text = append(append(text, c.Path, c.Prompt, c.Model), c.AllowTools...)
+	}
+	for _, s := range text {
+		if !utf8.ValidString(s) {
+			return usagef("%q is not valid UTF-8", s)
+		}
+	}
+	for k, v := range job.Env {
+		if !utf8.ValidString(k) || !utf8.ValidString(v) {
+			return usagef("environment variable %q is not valid UTF-8", k) // the value may be secret
+		}
+	}
+	return nil
 }
 
 // defaultEnv sets a variable of the job unless --env gave it.
@@ -142,9 +164,10 @@ func (o *addOptions) claudeJob(cwd string) (*ClaudeOptions, error) {
 	if strings.TrimSpace(c.Prompt) == "" {
 		return nil, usagef("--claude needs a prompt")
 	}
-	// Without the flag the budget is 0, which means no limit. NaN is not > 0.
-	if c.MaxTurns < 1 || o.set["max-budget-usd"] && !(c.MaxBudgetUSD > 0) {
-		return nil, usagef("--max-turns and --max-budget-usd must be positive")
+	// Without the flag the budget is 0, which means no limit. NaN is not > 0, and
+	// job.json cannot hold an infinite number.
+	if c.MaxTurns < 1 || o.set["max-budget-usd"] && !(c.MaxBudgetUSD > 0) || math.IsInf(c.MaxBudgetUSD, 0) {
+		return nil, usagef("--max-turns and --max-budget-usd must be positive and finite")
 	}
 	var err error
 	if c.Path, err = resolveCommand("claude", cwd); err != nil {
