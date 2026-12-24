@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -64,14 +65,15 @@ func TestAwaitRunnerExitGivesUp(t *testing.T) {
 // A second `run` must not replace the request of one that launchd has yet to start.
 func TestRunsAtOnceDoNotReplaceEachOther(t *testing.T) {
 	h := newHarness(t)
-	h.must("add", "j", "--every", "1h", "--", "sleep", "1")
+	h.must("add", "j", "--every", "1h", "--", "sleep", "0.3")
 	started := make(chan struct{})
+	announce := sync.OnceFunc(func() { close(started) })
 	h.launchd.start = func(name string) error {
 		h.launchd.wg.Go(func() {
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
 			_ = h.runner.Exec(name)
 		})
-		close(started)
+		announce()
 		return nil
 	}
 	first := make(chan error, 1)

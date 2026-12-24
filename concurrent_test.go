@@ -96,7 +96,7 @@ func (c *concurrentJob) interrupt(first string, at int, second string) (firstErr
 		}()
 		select {
 		case <-done:
-		case <-time.After(100 * time.Millisecond): // it waits for its turn
+		case <-time.After(50 * time.Millisecond): // it waits for its turn
 		}
 	}}
 	firstErr = c.do(first, l)

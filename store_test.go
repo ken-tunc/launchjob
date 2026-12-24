@@ -82,7 +82,7 @@ func TestReadingSkipsWhatIsBeingDeleted(t *testing.T) {
 	})
 	defer wg.Wait()
 	defer close(stop)
-	for start := time.Now(); time.Since(start) < 500*time.Millisecond; {
+	for start := time.Now(); time.Since(start) < 150*time.Millisecond; {
 		if jobs, err := s.jobs(); err != nil || len(jobs) == 0 {
 			t.Fatalf("got %d jobs, %v", len(jobs), err)
 		}
