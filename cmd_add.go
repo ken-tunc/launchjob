@@ -42,6 +42,11 @@ func (a *App) add(args []string) error {
 	if strings.Contains(a.executable, "/go-build") {
 		return errors.New("launchd needs a permanent launchjob binary; use `go install` instead of `go run`")
 	}
+	unlock, err := a.store.lockJob(name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return a.register(job)
 }
 

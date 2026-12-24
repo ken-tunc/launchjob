@@ -53,6 +53,7 @@ Give exactly one schedule:
 - **Notifications:** ordinary jobs send a macOS notification when they fail, and `--claude` jobs send one every time. Change this with `--notify`.
 - **Sleep and power-off:** `--cron` times missed during sleep run once on wake, and times missed while powered off or logged out are skipped. `--every` skips intervals that pass during sleep and starts counting again at every login, so use `--cron` for intervals of a day or more. A missed `--at` runs at the next wake or login.
 - **Changing a running job:** `add`, `pause` and `rm` stop the current run. A job cannot use them on itself.
+- **Changing a job from two places at once:** `add`, `run`, `pause`, `resume` and `rm` take turns when they are about the same job, so the result is as if they had come one after the other. A command that has waited for a minute gives up without changing anything.
 - **Storage:** the last 50 runs of each job are kept in `~/.launchjob`. Prompts and `--env` values are stored in plain text, readable only by you. `--json` output shows `--env` values as `***`.
 
 ## `--claude` jobs
@@ -113,12 +114,15 @@ GitHub Actions are locked in `.github/workflows/actions.lock`. After changing a 
 - **Cron:** for every accepted `--cron` expression, the launchd entries match exactly the times that cron would.
 - **One-shot jobs:** an `--at` job starts on schedule at most once, even if the runner, the CLI or the Mac stops at any point, or launchd refuses a replacement.
 - **Paused jobs:** a paused job is not loaded, has no runner, and does not come back at login.
+- **Manual runs:** `launchjob run` never starts a job that has replaced the one it looked at.
 
-The proofs are about a model of the Go code. `spec_test.go` checks that the two agree on random cron expressions and random sequences of commands, crashes and reboots:
+The last three hold however many commands change the same job at once.
+
+The proofs are about a model of the Go code. `spec_test.go` checks that the two agree on random cron expressions and random sequences of commands, some of them at the same time, crashes and reboots:
 
 ```sh
 (cd lean && lake build --wfail)   # needs elan, the Lean toolchain manager
 LAUNCHJOB_SPEC="$PWD/lean/.lake/build/bin/spec" go test -count=1 -run MatchesSpec .   # -count=1: Go would cache the result
 ```
 
-launchd itself is assumed to behave as described at the top of `lean/LaunchJob/Lifecycle.lean`. Daylight saving, the displayed next run, and two commands changing the same job at once are not covered.
+launchd itself is assumed to behave as described at the top of `lean/LaunchJob/Lifecycle.lean`. Daylight saving and the displayed next run are not covered.

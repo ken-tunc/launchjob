@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -72,6 +73,32 @@ func TestE2E(t *testing.T) {
 	add("e2e-replace", "--every", "1h", "--notify", "never", "--", "sh", "-c", "exit 7")
 	expect(0, "interrupted", "status", "e2e-replace")
 	expect(7, "exit 7", "run", "e2e-replace")
+
+	// Commands that change the same job at once leave it paused and unloaded, or
+	// active and loaded.
+	add("e2e-both", "--every", "1h", "--notify", "never", "--", "true")
+	for range 5 {
+		var wg sync.WaitGroup
+		for _, args := range [][]string{
+			{"pause", "e2e-both"},
+			{"add", "e2e-both", "--every", "1h", "--notify", "never", "--", "true"},
+		} {
+			wg.Go(func() {
+				if out, err := exec.Command(bin, args...).CombinedOutput(); err != nil {
+					t.Errorf("%q: %v\n%s", args, err, out)
+				}
+			})
+		}
+		wg.Wait()
+		out, _ := do("status", "e2e-both", "--json")
+		var v jobView
+		if err := json.Unmarshal([]byte(out), &v); err != nil {
+			t.Fatal(err)
+		}
+		if v.Loaded != (v.State == stateActive) {
+			t.Errorf("state %s, loaded %t", v.State, v.Loaded)
+		}
+	}
 
 	add("e2e-timeout", "--every", "1h", "--timeout", "1s", "--notify", "never", "--", "sleep", "300")
 	expect(exitTimeout, "timed_out", "run", "e2e-timeout")

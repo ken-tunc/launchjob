@@ -59,3 +59,21 @@ func TestAwaitRunnerExitGivesUp(t *testing.T) {
 		t.Error("still waiting for a runner that never exits")
 	}
 }
+
+// A retry must not start a job that replaced the one the user wanted to run.
+func TestStartAgainNeedsItsOwnRequest(t *testing.T) {
+	for request, want := range map[string]int{"": 0, "other": 0, "mine": 1} {
+		h := newHarness(t)
+		h.must("add", "j", "--every", "1h", "--", "true")
+		if request != "" {
+			if err := writeFile(h.app.store.requestFile("j"), []byte(request)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		starts := 0
+		h.launchd.start = func(string) error { starts++; return nil }
+		if err := h.app.startAgain("j", "mine"); err != nil || starts != want {
+			t.Errorf("request %q: %d starts, want %d, %v", request, starts, want, err)
+		}
+	}
+}

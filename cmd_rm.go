@@ -6,22 +6,27 @@ import (
 )
 
 func (a *App) remove(args []string) error {
-	job, err := a.parseJob(newFlags("rm"), args)
+	name, err := a.parse(newFlags("rm"), args)
 	if err != nil {
 		return err
 	}
-	if err := a.checkNotSelf(job.Name); err != nil {
+	if err := a.checkNotSelf(name); err != nil {
 		return err
 	}
-	if err := a.launchd.Unload(job.Name); err != nil {
+	_, unlock, err := a.lockAndLoad(name)
+	if err != nil {
 		return err
 	}
-	if err := os.RemoveAll(a.store.jobDir(job.Name)); err != nil {
+	defer unlock()
+	if err := a.launchd.Unload(name); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(a.store.jobDir(name)); err != nil {
 		return err
 	}
 	if a.json {
-		return a.printJSON(map[string]string{"removed": job.Name})
+		return a.printJSON(map[string]string{"removed": name})
 	}
-	fmt.Fprintf(a.out, "removed %s and its history\n", job.Name)
+	fmt.Fprintf(a.out, "removed %s and its history\n", name)
 	return nil
 }

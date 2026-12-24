@@ -6,10 +6,15 @@ import (
 )
 
 func (a *App) resume(args []string) error {
-	job, err := a.parseJob(newFlags("resume"), args)
+	name, err := a.parse(newFlags("resume"), args)
 	if err != nil {
 		return err
 	}
+	job, unlock, err := a.lockAndLoad(name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// Read the job again after the check: a one-shot job may have completed and
 	// unloaded in between, and an older copy would run it twice.
 	loaded := a.launchd.Loaded(job.Name)

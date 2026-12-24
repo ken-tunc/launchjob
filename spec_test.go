@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -126,6 +127,7 @@ type lifecycleSim struct {
 	hold          string // while this file exists, the job's command does not end
 	plist, loaded bool
 	added         int
+	mu            sync.Mutex
 	onAsk         func() // runs once, before the next Unload or Loaded
 	load          string // what happens to the next Load
 	how           string // how the current runner ends
@@ -160,6 +162,8 @@ func survive(f func() error) (err error) {
 }
 
 func (s *lifecycleSim) Load(string, []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	how := s.load
 	s.load = "ok"
 	if how == "die" {
@@ -181,6 +185,8 @@ func (s *lifecycleSim) asked() {
 
 func (s *lifecycleSim) Unload(string) error {
 	s.asked()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.plist, s.loaded = false, false
 	return nil
 }
@@ -196,6 +202,8 @@ func (s *lifecycleSim) Retire(string) error {
 
 func (s *lifecycleSim) Loaded(string) bool {
 	s.asked()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.loaded
 }
 
@@ -249,44 +257,70 @@ func (s *lifecycleSim) must(err error) {
 	}
 }
 
-func (s *lifecycleSim) do(line string) error {
-	w := strings.Fields(line)
-	race := func(how string) {
-		if how != "-" {
-			s.onAsk = func() { _ = s.tick(how) }
-		}
-	}
-	cli := func(args ...string) error {
-		defer func() { s.onAsk = nil }()
-		return survive(func() error { return s.app.dispatch(args) })
-	}
-	s.load = "ok"
+// command turns the words of an add, resume, pause or rm into a function that runs it
+// like a process of its own.
+func (s *lifecycleSim) command(w []string) (load string, run func() error) {
+	args, load := []string{w[0], "j"}, "ok"
 	switch w[0] {
 	case "add":
-		race(w[3])
-		s.load = w[2]
+		load = w[2]
 		schedule := []string{"--cron", "0 9 * * *"}
 		if w[1] == "at" {
 			schedule = []string{"--at", "+2h"}
 		}
-		args := append([]string{"add", "j", "--notify", "always"}, schedule...)
+		args = append(append(args, "--notify", "always"), schedule...)
 		args = append(args, "--", "/bin/sh", "-c", `[ ! -e "$0" ] || exec sleep 60`, s.hold, strconv.Itoa(s.added))
 		s.added++
-		return cli(args...)
 	case "resume":
-		race(w[2])
-		s.load = w[1]
-		return cli("resume", "j")
-	case "pause", "rm":
-		race(w[1])
-		return cli(w[0], "j")
+		load = w[1]
+	}
+	return load, func() error {
+		app := *s.app
+		return survive(func() error { return app.dispatch(args) })
+	}
+}
+
+// both starts the second command while the first one is changing the job.
+func (s *lifecycleSim) both(first, second []string) error {
+	load, run := s.command(first)
+	_, runSecond := s.command(second)
+	s.load = load
+	done := make(chan error, 1)
+	start := func() { done <- runSecond() }
+	s.onAsk = func() {
+		go start()
+		time.Sleep(20 * time.Millisecond) // the second command could do harm now
+	}
+	err := run()
+	if s.onAsk != nil { // the first command never got that far
+		s.onAsk = nil
+		start()
+	}
+	return errors.Join(err, <-done)
+}
+
+func (s *lifecycleSim) do(line string) error {
+	if first, second, ok := strings.Cut(line, " + "); ok {
+		return s.both(strings.Fields(first), strings.Fields(second))
+	}
+	w := strings.Fields(line)
+	s.load = "ok"
+	switch w[0] {
+	case "add", "resume", "pause", "rm":
+		if race := w[len(w)-1]; race != "-" {
+			s.onAsk = func() { _ = s.tick(race) }
+			defer func() { s.onAsk = nil }()
+		}
+		load, run := s.command(w[:len(w)-1])
+		s.load = load
+		return run()
 	case "run":
 		if w[1] == "interrupt" {
 			defer s.interrupt()()
 		}
 		s.how = w[1]
 		defer func() { s.how = "ok" }()
-		return cli("run", "j")
+		return s.app.dispatch([]string{"run", "j"})
 	case "tick":
 		return s.tick(w[1])
 	case "time":
@@ -323,19 +357,27 @@ func (s *lifecycleSim) describe(ok bool) string {
 
 func randomLifecycleLine() string {
 	ends := func() string { return pick("ok", "ok", "interrupt", "crash", "norun", "stuck") }
-	race := func() string { return pick("-", ends()) }
 	load := func() string { return pick("ok", "ok", "fail", "die") }
-	switch rand.IntN(14) {
-	case 0, 1:
-		return "add at " + load() + " " + race()
-	case 2:
-		return "add cron " + load() + " " + race()
-	case 3, 4:
-		return "resume " + load() + " " + race()
-	case 5, 6:
-		return "pause " + race()
+	command := func(load string) string {
+		switch rand.IntN(8) {
+		case 0, 1:
+			return "add at " + load
+		case 2:
+			return "add cron " + load
+		case 3, 4:
+			return "resume " + load
+		case 5, 6:
+			return "pause"
+		}
+		return "rm"
+	}
+	switch rand.IntN(15) {
+	case 0, 1, 2, 3, 4, 5, 6:
+		return command(load()) + " " + pick("-", ends())
 	case 7:
-		return "rm " + race()
+		// An outcome that the first command does not use would hit the second one.
+		first := pick("add at "+load(), "add cron "+load(), "resume ok", "pause", "rm")
+		return first + " + " + command("ok")
 	case 8:
 		return "run " + pick("ok", "ok", "interrupt")
 	case 9, 10:

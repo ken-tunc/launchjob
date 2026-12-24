@@ -3,13 +3,18 @@ package main
 import "fmt"
 
 func (a *App) pause(args []string) error {
-	job, err := a.parseJob(newFlags("pause"), args)
+	name, err := a.parse(newFlags("pause"), args)
 	if err != nil {
 		return err
 	}
-	if err := a.checkNotSelf(job.Name); err != nil {
+	if err := a.checkNotSelf(name); err != nil {
 		return err
 	}
+	job, unlock, err := a.lockAndLoad(name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// A one-shot job is marked completed when it starts, so while it is still
 	// loaded it may be running and can be stopped.
 	if job.State == stateCompleted && !a.launchd.Loaded(job.Name) {

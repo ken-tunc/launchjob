@@ -16,6 +16,10 @@ import (
 // runIDFormat makes run IDs sort by time.
 const runIDFormat = "20060102T150405.000Z"
 
+// lockTimeout is how long a command waits for another one that is changing the same
+// job. Stopping a running job can take the other one exitTimeOut and a little more.
+var lockTimeout = time.Minute
+
 // keepRuns is how many runs are kept per job.
 const keepRuns = 50
 
@@ -97,6 +101,45 @@ func (s *Store) runDir(name, id string) string {
 }
 func (s *Store) requestFile(name string) string {
 	return filepath.Join(s.jobDir(name), "run-request")
+}
+
+// lockFile is outside the job's directory, which rm deletes: a lock on a deleted file
+// would not stop a command that creates the file again. So it is never deleted.
+func (s *Store) lockFile(name string) string {
+	return filepath.Join(s.root, "locks", name)
+}
+
+// lockJob makes commands that change the same job take turns. The caller must read the
+// job again afterwards, because the command before it may have changed it. The lock
+// also ends when the process dies. The runner does not use it, because commands that
+// hold the lock wait for the runner to exit.
+func (s *Store) lockJob(name string) (unlock func(), err error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.lockFile(name)), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(s.lockFile(name), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(lockTimeout)
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			f.Close()
+			return nil, fmt.Errorf("cannot lock job %q: %w", name, err)
+		}
+		if time.Now().After(deadline) {
+			f.Close()
+			return nil, fmt.Errorf("another launchjob command has been changing job %q for %s; try again later", name, lockTimeout)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func (s *Store) loadJob(name string) (*Job, error) {
