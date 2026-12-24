@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,8 +20,13 @@ func TestE2E(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv("LAUNCHJOB_HOME", filepath.Join(dir, "home"))
+	// Homebrew keeps each version in its own directory and links to the current one.
 	bin := filepath.Join(dir, "launchjob")
-	build := []string{"build", "-o", bin}
+	version := func(v string) string { return filepath.Join(dir, "Cellar", v, "launchjob") }
+	if err := os.Symlink(version("1"), bin); err != nil {
+		t.Fatal(err)
+	}
+	build := []string{"build", "-o", version("1")}
 	// "go test -cover" sets GOCOVERDIR to a temporary directory of its own, so
 	// this has another name. launchd needs GOCOVERDIR too, or the runner logs a
 	// warning.
@@ -68,6 +74,15 @@ func TestE2E(t *testing.T) {
 	expect(0, "paused", "pause", "e2e-script")
 	expect(1, "not loaded", "run", "e2e-script")
 	expect(0, "active", "resume", "e2e-script")
+	expect(0, "hi world", "run", "e2e-script")
+
+	// Jobs survive an upgrade that deletes the version they were added with.
+	if err := os.Rename(filepath.Dir(version("1")), filepath.Dir(version("2"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Remove(bin), os.Symlink(version("2"), bin)); err != nil {
+		t.Fatal(err)
+	}
 	expect(0, "hi world", "run", "e2e-script")
 
 	// Updating keeps what is not named, and a job can resume another one.
