@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -30,14 +32,16 @@ func TestMainReportsErrors(t *testing.T) {
 		{"", 2, "", "launchjob schedules"},
 		{"help", 0, "launchjob schedules", ""},
 		{"--help", 0, "launchjob schedules", ""},
-		{"add --help", 0, "launchjob schedules", ""},
-		{"status -h", 0, "launchjob schedules", ""},
 		{"skill", 0, "---\n", ""},
 		{"skill extra", 2, "", "launchjob: skill takes 0 job name(s)"},
 		{"skill extra --json", 2, `{"error":"skill takes 0 job name(s)`, ""},
+		{"add --help", 0, "launchjob schedules", ""}, // skipped without launchd
 		{"status missing", 1, "", "launchjob: "},
 		{"status missing --json", 1, `{"error":"`, ""},
 	} {
+		if c.line == "add --help" && runtime.GOOS != "darwin" {
+			continue
+		}
 		cmd := exec.Command(os.Args[0], strings.Fields(c.line)...)
 		// Without GOCOVERDIR, a binary built with -cover prints a warning.
 		cmd.Env = append(os.Environ(), testMainEnv+"=1", "HOME="+home, "LAUNCHJOB_HOME="+home, "GOCOVERDIR="+coverage)
@@ -87,6 +91,17 @@ func TestParseReadsTheJobName(t *testing.T) {
 			t.Errorf("%s %s: got %q, json %v, %v", c.command, c.line, name, a.json, err)
 		}
 	}
+}
+
+func TestEveryCommandKnowsHelp(t *testing.T) {
+	for _, line := range []string{"add --help", "update j -h", "status -h", "list --help"} {
+		if err := (&App{}).dispatch(strings.Fields(line)); !errors.Is(err, flag.ErrHelp) {
+			t.Errorf("%s: %v", line, err)
+		}
+	}
+	// Behind "--", it belongs to the command.
+	h := newHarness(t)
+	h.must("add", "j", "--every", "1h", "--", "true", "--help")
 }
 
 func TestUnknownCommandIsAUsageError(t *testing.T) {

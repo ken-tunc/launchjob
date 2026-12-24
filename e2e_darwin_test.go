@@ -31,6 +31,9 @@ func TestE2E(t *testing.T) {
 	if out, err := exec.Command("go", append(build, ".")...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	// Jobs run in the current directory by default. If the checkout is in Documents,
+	// macOS would make them wait for a permission dialog.
+	t.Chdir(dir)
 	do := func(args ...string) (string, int) {
 		t.Helper()
 		cmd := exec.Command(bin, args...)
@@ -72,7 +75,7 @@ func TestE2E(t *testing.T) {
 	expect(0, "hi world", "run", "e2e-script")
 	expect(0, "paused", "pause", "e2e-script")
 	expect(0, "paused", "update", "e2e-script", "--timeout", "5m")
-	add("e2e-resume", "--at", "+1h", "--cwd", dir, "--notify", "never", "--", bin, "resume", "e2e-script")
+	add("e2e-resume", "--at", "+1h", "--notify", "never", "--", bin, "resume", "e2e-script")
 	expect(0, "active", "run", "e2e-resume")
 	expect(0, "hi world", "run", "e2e-script")
 
