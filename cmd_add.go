@@ -137,7 +137,8 @@ func (o *addOptions) claudeJob(cwd string) (*ClaudeOptions, error) {
 	if strings.TrimSpace(c.Prompt) == "" {
 		return nil, usagef("--claude needs a prompt")
 	}
-	if c.MaxTurns < 1 || c.MaxBudgetUSD < 0 {
+	// Without the flag the budget is 0, which means no limit. NaN is not > 0.
+	if c.MaxTurns < 1 || o.set["max-budget-usd"] && !(c.MaxBudgetUSD > 0) {
 		return nil, usagef("--max-turns and --max-budget-usd must be positive")
 	}
 	var err error

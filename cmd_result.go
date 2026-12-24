@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func (a *App) result(args []string) error {
@@ -43,7 +44,12 @@ func (a *App) result(args []string) error {
 	}
 	if r.Claude != nil {
 		fmt.Fprintf(a.out, "\n(%s; continue with: cd %s && claude --resume %s)\n",
-			r.StartedAt.Local().Format("2006-01-02 15:04"), job.Cwd, r.Claude.SessionID)
+			r.StartedAt.Local().Format("2006-01-02 15:04"), shellQuote(job.Cwd), r.Claude.SessionID)
 	}
 	return nil
+}
+
+// shellQuote makes s one word in a shell command.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

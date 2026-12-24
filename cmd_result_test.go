@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -42,5 +45,22 @@ func TestResultPrintsTheAnswer(t *testing.T) {
 	var got struct{ ID, Result string }
 	if err := json.Unmarshal([]byte(h.must("result", "a", "--run", older, "--json")), &got); err != nil || got.ID != older || got.Result != "first <&>" {
 		t.Errorf("--json: %+v, %v", got, err)
+	}
+}
+
+func TestResultQuotesTheDirectory(t *testing.T) {
+	h := newHarness(t)
+	fakeClaude(t, `echo '{"subtype":"success","result":"hi"}'`)
+	dir := filepath.Join(t.TempDir(), "it's my $HOME")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.must("add", "agent", "--every", "1h", "--cwd", dir, "--claude", "look")
+	h.must("run", "agent")
+	_, hint, _ := strings.Cut(h.must("result", "agent"), "continue with: ")
+	cd, _, _ := strings.Cut(hint, " && ")
+	out, err := exec.Command("/bin/sh", "-c", cd+" && pwd").Output()
+	if err != nil || strings.TrimSpace(string(out)) != dir {
+		t.Errorf("%s: went to %q, %v", cd, out, err)
 	}
 }
