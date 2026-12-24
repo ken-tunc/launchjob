@@ -116,7 +116,9 @@ GitHub Actions are locked in `.github/workflows/actions.lock`. After changing a 
 - **Paused jobs:** a paused job is not loaded, has no runner, and does not come back at login.
 - **Manual runs:** `launchjob run` never starts a job that has replaced the one it looked at.
 
-The last three hold however many commands change the same job at once.
+- **Active jobs:** an active job is loaded and comes back at login, unless a command that was changing it is killed or fails halfway (also by a logout or power loss), or launchd refuses to load both a new version and the old one. Whatever went wrong before, an `add` or `resume` that succeeds makes it true again.
+
+All but the first hold however many commands change the same job at once.
 
 The proofs are about a model of the Go code. `spec_test.go` checks that the two agree on random cron expressions and random sequences of commands, some of them at the same time, crashes and reboots:
 

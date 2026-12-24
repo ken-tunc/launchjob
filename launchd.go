@@ -24,6 +24,8 @@ const exitTimeOut = 30
 type Launchd interface {
 	Load(name string, plist []byte) error
 	Unload(name string) error
+	// Loaded reports whether launchd has the job and is going to keep it. A job without
+	// a plist is being unloaded, or will be gone after the next login.
 	Loaded(name string) bool
 	Start(name string) error
 	// Retire unloads a job from inside its own runner. launchd terminates the
@@ -95,13 +97,13 @@ func (l *launchctl) Unload(name string) error {
 	if err := l.removePlist(name); err != nil {
 		return err
 	}
-	if !l.Loaded(name) {
+	if !l.known(name) {
 		return nil
 	}
 	err := l.run("bootout", l.target(name))
 	// bootout can return before a running job has exited.
 	deadline := time.Now().Add((exitTimeOut + 10) * time.Second)
-	for l.Loaded(name) {
+	for l.known(name) {
 		if time.Now().After(deadline) {
 			return errors.Join(fmt.Errorf("job %q did not unload", name), err)
 		}
@@ -110,7 +112,14 @@ func (l *launchctl) Unload(name string) error {
 	return nil
 }
 
-func (l *launchctl) Loaded(name string) bool { return l.run("print", l.target(name)) == nil }
+// known reports whether launchd has the job, even if it is being unloaded.
+func (l *launchctl) known(name string) bool { return l.run("print", l.target(name)) == nil }
+
+func (l *launchctl) Loaded(name string) bool {
+	_, err := os.Stat(l.plist(name))
+	return err == nil && l.known(name)
+}
+
 func (l *launchctl) Start(name string) error { return l.run("kickstart", l.target(name)) }
 
 func (l *launchctl) Retire(name string) error {

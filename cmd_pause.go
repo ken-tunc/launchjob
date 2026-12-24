@@ -16,9 +16,16 @@ func (a *App) pause(args []string) error {
 	}
 	defer unlock()
 	// A one-shot job is marked completed when it starts, so while it is still
-	// loaded it may be running and can be stopped.
+	// loaded it may be running and can be stopped. A command that was killed may have
+	// deleted only the plist, so a job that does not count as loaded can still run too.
 	if job.State == stateCompleted && !a.launchd.Loaded(job.Name) {
-		return fmt.Errorf("job %q was a one-shot job and has already run", job.Name)
+		last, err := a.store.latestRun(job.Name)
+		if err != nil {
+			return err
+		}
+		if last == nil || last.Status != statusRunning {
+			return fmt.Errorf("job %q was a one-shot job and has already run", job.Name)
+		}
 	}
 	if err := a.launchd.Unload(job.Name); err != nil {
 		return err
