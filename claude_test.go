@@ -123,3 +123,41 @@ func TestUncheckedActionsAreExplained(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code ignores a deny rule that it cannot read, so launchjob must refuse it.
+func TestDenyRulesMustBeReadable(t *testing.T) {
+	for list, want := range map[string][]string{
+		"":                                nil,
+		"Edit":                            {"Edit"},
+		"Bash(git push *), mcp__x":        {"Bash(git push *)", "mcp__x"},
+		"Bash(echo (a) b)":                {"Bash(echo (a) b)"},
+		"AskUserQuestion Bash(git log *)": {"AskUserQuestion", "Bash(git log *)"},
+	} {
+		if got, err := parseDenyTools(list); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: got %q, %v", list, got, err)
+		}
+	}
+	for _, list := range []string{
+		",", " ", "Bash(git push *", "Edit,Bash(git push *", "Bash(git (push *)", "Bash)", "Bash(a))", "Bash(a)b", "(git push *)",
+		"Bash (git push *)", "Bash(git push *)\nBash(git commit *)", "Edit\nWrite", "Bash(a)(b)",
+	} {
+		if got, err := parseDenyTools(list); err == nil {
+			t.Errorf("%q was accepted as %q", list, got)
+		}
+	}
+}
+
+// Whatever part of a rule gets lost, it is refused or still a rule for the same tool.
+func TestCutDenyRulesAreRefused(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		pattern := rapid.StringMatching(`[a-z *,]{0,12}(\([a-z *,]{0,5}\))?[a-z *,]{0,5}`).Draw(t, "pattern")
+		rule := "Bash(" + pattern + ")"
+		if got, err := parseDenyTools(rule); err != nil || !slices.Equal(got, []string{rule}) {
+			t.Fatalf("%q: got %q, %v", rule, got, err)
+		}
+		cut := rule[:rapid.IntRange(len("Bash("), len(rule)-1).Draw(t, "cut")]
+		if got, err := parseDenyTools(cut); err == nil {
+			t.Fatalf("%q was accepted as %q", cut, got)
+		}
+	})
+}

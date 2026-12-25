@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const defaultMaxTurns = 50
@@ -29,7 +30,9 @@ type ClaudeOptions struct {
 	Path         string   `json:"path"`
 	Prompt       string   `json:"prompt"`
 	AllowTools   []string `json:"allow_tools,omitempty"` // empty means read-only, unless Unrestricted
+	DenyTools    []string `json:"deny_tools,omitempty"`  // these win over any allow rule
 	Unrestricted bool     `json:"unrestricted,omitempty"`
+	NoMCP        bool     `json:"no_mcp,omitempty"`
 	MaxTurns     int      `json:"max_turns"`
 	MaxBudgetUSD float64  `json:"max_budget_usd,omitempty"`
 	Model        string   `json:"model,omitempty"`
@@ -66,6 +69,14 @@ func (c *ClaudeOptions) args(sessionID string) []string {
 	return append(args, "--", c.Prompt)
 }
 
+// check refuses options that do not fit together.
+func (c *ClaudeOptions) check() error {
+	if c.NoMCP && slices.ContainsFunc(c.AllowTools, isMCP) {
+		return usagef("--no-mcp leaves out the MCP servers whose tools --allow-tools names; give only one of them (--no-mcp=false undoes it)")
+	}
+	return c.checkMode()
+}
+
 // checkMode refuses auto for a job that is read-only by default: the check could
 // approve commands that write, which nobody asked for.
 func (c *ClaudeOptions) checkMode() error {
@@ -84,11 +95,18 @@ func (c *ClaudeOptions) checkMode() error {
 // permissionArgs says what the agent may use. It can end with a list, so another
 // flag or "--" must follow.
 func (c *ClaudeOptions) permissionArgs() []string {
+	var args []string
+	if len(c.DenyTools) > 0 {
+		args = append([]string{"--disallowedTools"}, c.DenyTools...)
+	}
 	if c.Unrestricted {
+		if c.NoMCP {
+			args = append(args, "--strict-mcp-config")
+		}
 		// The settings files decide, and AllowTools adds to them. Without it,
 		// name no tools: a bare Read would open every file on the Mac, while
 		// the working directory is readable anyway.
-		return c.allowArgs(c.AllowTools)
+		return append(args, c.allowArgs(c.AllowTools)...)
 	}
 	allowed, tools := readOnlyTools, append(slices.Clone(readOnlyTools), "Bash")
 	mcp := false
@@ -96,24 +114,23 @@ func (c *ClaudeOptions) permissionArgs() []string {
 		allowed, tools = c.AllowTools, nil
 		for _, rule := range c.AllowTools {
 			tool, _, _ := strings.Cut(rule, "(")
-			if strings.HasPrefix(tool, "mcp__") {
+			if isMCP(rule) {
 				mcp = true
 			} else if !slices.Contains(tools, tool) {
 				tools = append(tools, tool)
 			}
 		}
 	}
-	args := []string{
-		// Ignore settings files, so that allow rules and hooks set up for
-		// interactive use do not widen what an unattended run may do.
-		"--restricted",
-		"--tools", strings.Join(tools, ","),
-	}
+	// Ignore settings files, so that allow rules and hooks set up for interactive
+	// use do not widen what an unattended run may do.
+	args = append(args, "--restricted", "--tools", strings.Join(tools, ","))
 	if !mcp {
 		args = append(args, "--strict-mcp-config")
 	}
 	return append(args, c.allowArgs(allowed)...)
 }
+
+func isMCP(rule string) bool { return strings.HasPrefix(rule, "mcp__") }
 
 // allowArgs approves the rules in advance.
 func (c *ClaudeOptions) allowArgs(rules []string) []string {
@@ -228,6 +245,46 @@ func splitTools(s string) []string {
 	}
 	add(len(s))
 	return out
+}
+
+// parseDenyTools reads a list of deny rules. Claude Code silently ignores a rule
+// that it cannot read, which would leave the job without that protection.
+func parseDenyTools(s string) ([]string, error) {
+	rules := splitTools(s)
+	if s != "" && len(rules) == 0 {
+		return nil, errors.New("the list names no tools")
+	}
+	for _, rule := range rules {
+		if !isRule(rule) {
+			return nil, fmt.Errorf("%q is not a rule such as Edit or \"Bash(git push *)\"", rule)
+		}
+	}
+	return rules, nil
+}
+
+// isRule reports whether s is a tool name, or one followed by a pattern in
+// parentheses that close at the very end.
+func isRule(s string) bool {
+	tool, pattern, hasPattern := strings.Cut(s, "(")
+	if tool == "" || strings.ContainsFunc(tool, unicode.IsSpace) || strings.Contains(tool, ")") {
+		return false
+	}
+	if !hasPattern {
+		return true
+	}
+	depth := 1
+	for i, r := range pattern {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		if depth == 0 {
+			return i == len(pattern)-1
+		}
+	}
+	return false
 }
 
 func newUUID() string {
