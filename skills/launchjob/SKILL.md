@@ -44,6 +44,7 @@ A `--claude` job runs unattended:
 
 - Make the prompt self-contained. The job does not see this conversation and cannot ask questions. Write it in the language the user wants the answer in.
 - It is read-only by default. If it needs to write or run commands, allow only what it needs, such as `--allow-tools "Read,Edit,Bash(npm test)"`, and tell the user what you allowed. The list replaces the default, so include `Read` and the like.
+- If the agent must compose its own shell commands, such as pipelines or short scripts, you cannot list them in advance. Use `--allow-tools "Read,Bash" --permission-mode auto`: Claude Code's automated check then decides on each command. Prefer this over `Bash` without `auto`, which approves every command unchecked. If you can list the commands, do that and leave out `auto`, because with it a rule such as `Bash(npm test)` does not keep the agent from other commands. `auto` needs `--allow-tools` or `--unrestricted`. Tell the user that you used it.
 - Allow rules, hooks and MCP servers from the user's settings files are not used. Add `--unrestricted` to use them, but only if the user asks for it: the job may then do everything those rules allow, unattended. `--allow-tools` adds to them. Hooks and MCP servers from the project in `--cwd` also run without a trust dialog, so do not use it on a project the user does not trust.
 - For heavy work, adjust `--timeout`, `--max-turns` and `--max-budget-usd`.
 

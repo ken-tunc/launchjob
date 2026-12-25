@@ -65,10 +65,16 @@ Give exactly one schedule (`update` also works without one):
 ## `--claude` jobs
 
 - **Permissions:** by default the agent can only read files in the working directory and use commands that Claude Code classes as read-only, such as `git log`. Allow more with, for example, `--allow-tools "Read,Edit,Bash(git commit *)"`. Anything else is denied and shown in `status --json` and `logs`.
+- **Commands you cannot list in advance:** with `--permission-mode auto`, Claude Code's [automated check](https://code.claude.com/docs/en/permission-modes) decides on actions that no rule allows, instead of denying them all. This suits agents that write their own pipelines and short scripts: `--allow-tools "Read,Bash" --permission-mode auto` has each command checked, while the same tools without `auto` approve every command unchecked.
+  - It needs `--allow-tools` or `--unrestricted`, because it can approve more than reading.
+  - Without `--unrestricted`, `--allow-tools` still decides which built-in tools the agent has. But a rule such as `Bash(git log *)` no longer limits it to those commands: they run without the check, and all others go through it. In the same way, one `mcp__` tool makes the others of your MCP servers available for checking.
+  - File edits in the working directory are approved without the check if the agent has a tool for them.
+  - The check can make mistakes, and it is not a sandbox. What it blocks is denied and shown like any other denial.
+  - Where auto mode is not available, for example with an old model, launchjob does not let a plain `Bash` approve everything: such commands are denied. With `--unrestricted`, allow rules in your settings files still count.
 - **Settings files:** jobs run with `claude --restricted`, so allow rules, hooks and environment variables from files such as `~/.claude/settings.json` are not used. Pass the environment variables you need with `--env`. This requires Claude Code 2.1.259 or later.
 - **Using your own settings:** `--unrestricted` leaves out `--restricted`, so the job uses your allow rules, hooks, environment variables and MCP servers as an interactive session does.
   - It may do whatever your allow rules permit, including writing, without `--allow-tools`. If you give `--allow-tools`, it adds to those rules instead of replacing the default, and file tools are no longer confined to the working directory: `Read` alone allows reading any file.
-  - Whatever would ask for permission is still denied, because nobody is there to answer. A `defaultMode` in your settings, such as `auto`, is not used.
+  - Unless you use `--permission-mode auto`, whatever would ask for permission is still denied, because nobody is there to answer. A `defaultMode` in your settings, such as `auto`, is not used; give `--permission-mode auto` instead.
   - Use it only with a working directory you trust. Claude Code shows no trust dialog in unattended runs, so hooks, environment variables and MCP servers from the project's own `.claude/settings.json` and `.mcp.json` can run even if you never trusted that folder. The project's allow rules, by contrast, only count once you have trusted the folder.
   - Environment variables in the settings files win over `--env` when both set the same name.
   - If `CLAUDE_CONFIG_DIR` is set when you `add` the job, it is saved too, so that the job reads the same settings.

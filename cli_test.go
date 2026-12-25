@@ -102,13 +102,16 @@ func TestStatusText(t *testing.T) {
 
 	h.must("add", "agent", "--cron", "0 9 * * *", "--claude", "look")
 	out = h.must("status", "agent")
-	h.contains(out, "claude:   look\n", "tools:    read-only\n", "limits:   50 turns\n", " 09:00 ", "skipped")
+	h.contains(out, "claude:   look\n", "tools:    read-only\n", "mode:     dontAsk\n", "limits:   50 turns\n", " 09:00 ", "skipped")
 	h.must("add", "agent", "--cron", "0 9 * * *", "--claude", "look", "--allow-tools", "Read,Edit", "--max-turns", "1", "--max-budget-usd", "1.5")
 	h.contains(h.must("status", "agent"), "tools:    Read, Edit\n", "limits:   1 turns, $1.5\n")
 	h.must("add", "agent", "--cron", "0 9 * * *", "--claude", "look", "--unrestricted")
 	h.contains(h.must("status", "agent"), "tools:    from settings files\n")
 	h.must("add", "agent", "--cron", "0 9 * * *", "--claude", "look", "--unrestricted", "--allow-tools", "Read,Edit")
 	h.contains(h.must("status", "agent"), "tools:    from settings files, Read, Edit\n")
+	h.must("update", "agent", "--permission-mode", "auto")
+	h.contains(h.must("status", "agent"), "mode:     auto\n")
+	h.contains(h.must("status", "agent", "--json"), `"permission_mode": "auto"`)
 }
 
 func TestJobMissingFromLaunchd(t *testing.T) {

@@ -150,6 +150,12 @@ func (o *addOptions) applyToClaude(job *Job) error {
 	if o.set["unrestricted"] {
 		c.Unrestricted = o.claude.Unrestricted
 	}
+	if o.set["permission-mode"] {
+		c.PermissionMode = o.claude.PermissionMode
+	}
+	if err := c.checkMode(); err != nil {
+		return err
+	}
 	if o.set["max-turns"] {
 		c.MaxTurns = o.claude.MaxTurns
 	}

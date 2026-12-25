@@ -94,6 +94,7 @@ func (a *App) parseOptions(command string, args []string) (string, *addOptions, 
 		return nil
 	})
 	fs.BoolVar(&o.claude.Unrestricted, "unrestricted", false, "")
+	fs.StringVar(&o.claude.PermissionMode, "permission-mode", modeDontAsk, "")
 	fs.IntVar(&o.claude.MaxTurns, "max-turns", defaultMaxTurns, "")
 	fs.Float64Var(&o.claude.MaxBudgetUSD, "max-budget-usd", 0, "")
 	fs.StringVar(&o.claude.Model, "model", "", "")
@@ -197,6 +198,9 @@ func (o *addOptions) claudeJob(cwd string) (*ClaudeOptions, error) {
 	if err := o.checkClaudeOptions(); err != nil {
 		return nil, err
 	}
+	if err := c.checkMode(); err != nil {
+		return nil, err
+	}
 	var err error
 	if c.Path, err = resolveCommand("claude", cwd); err != nil {
 		return nil, err
@@ -227,7 +231,7 @@ func (o *addOptions) checkClaudeOptions() error {
 }
 
 func (o *addOptions) refuseClaudeOptions() error {
-	for _, f := range []string{"allow-tools", "unrestricted", "max-turns", "max-budget-usd", "model"} {
+	for _, f := range []string{"allow-tools", "unrestricted", "permission-mode", "max-turns", "max-budget-usd", "model"} {
 		if o.set[f] {
 			return usagef("--%s only applies to --claude jobs", f)
 		}

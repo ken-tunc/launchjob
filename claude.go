@@ -12,6 +12,13 @@ import (
 
 const defaultMaxTurns = 50
 
+// Claude Code's permission modes that a job can use. Neither ever waits for an
+// answer.
+const (
+	modeDontAsk = "dontAsk" // deny what no rule allows
+	modeAuto    = "auto"    // let Claude Code's automated check decide on it
+)
+
 // readOnlyTools are always approved when no tools are named. Bash is available
 // too, but only for the commands Claude Code itself classes as read-only, such
 // as `git log`; everything else is denied by the dontAsk mode.
@@ -26,6 +33,9 @@ type ClaudeOptions struct {
 	MaxTurns     int      `json:"max_turns"`
 	MaxBudgetUSD float64  `json:"max_budget_usd,omitempty"`
 	Model        string   `json:"model,omitempty"`
+	// PermissionMode is modeDontAsk or modeAuto. loadJob fills it in for jobs
+	// from before it existed.
+	PermissionMode string `json:"permission_mode"`
 }
 
 // ClaudeRun is what a finished agent run reported.
@@ -41,8 +51,8 @@ func (c *ClaudeOptions) args(sessionID string) []string {
 		"-p",
 		"--output-format", "json",
 		"--session-id", sessionID,
+		"--permission-mode", c.PermissionMode,
 		// Nobody is there to answer, so deny whatever would prompt.
-		"--permission-mode", "dontAsk",
 		"--permission-prompts", "none",
 		"--max-turns", strconv.Itoa(c.MaxTurns),
 	}
@@ -56,17 +66,29 @@ func (c *ClaudeOptions) args(sessionID string) []string {
 	return append(args, "--", c.Prompt)
 }
 
-// permissionArgs says what the agent may use. It ends with a list, so another
+// checkMode refuses auto for a job that is read-only by default: the check could
+// approve commands that write, which nobody asked for.
+func (c *ClaudeOptions) checkMode() error {
+	switch c.PermissionMode {
+	case modeDontAsk:
+		return nil
+	case modeAuto:
+		if len(c.AllowTools) > 0 || c.Unrestricted {
+			return nil
+		}
+		return usagef("--permission-mode auto can approve more than reading, so name the tools with --allow-tools, such as \"Read,Bash\", or use --unrestricted")
+	}
+	return usagef("--permission-mode must be %s or %s", modeDontAsk, modeAuto)
+}
+
+// permissionArgs says what the agent may use. It can end with a list, so another
 // flag or "--" must follow.
 func (c *ClaudeOptions) permissionArgs() []string {
 	if c.Unrestricted {
 		// The settings files decide, and AllowTools adds to them. Without it,
 		// name no tools: a bare Read would open every file on the Mac, while
 		// the working directory is readable anyway.
-		if len(c.AllowTools) == 0 {
-			return nil
-		}
-		return append([]string{"--allowedTools"}, c.AllowTools...)
+		return c.allowArgs(c.AllowTools)
 	}
 	allowed, tools := readOnlyTools, append(slices.Clone(readOnlyTools), "Bash")
 	mcp := false
@@ -90,8 +112,28 @@ func (c *ClaudeOptions) permissionArgs() []string {
 	if !mcp {
 		args = append(args, "--strict-mcp-config")
 	}
-	args = append(args, "--allowedTools")
-	return append(args, allowed...)
+	return append(args, c.allowArgs(allowed)...)
+}
+
+// allowArgs approves the rules in advance.
+func (c *ClaudeOptions) allowArgs(rules []string) []string {
+	if c.PermissionMode == modeAuto {
+		// Auto mode ignores these rules, to check each command instead. But where
+		// it is not available, such as with an old model, Claude Code falls back
+		// to a mode in which they would approve every command unchecked.
+		rules = slices.DeleteFunc(slices.Clone(rules), allowsEveryCommand)
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	return append([]string{"--allowedTools"}, rules...)
+}
+
+// allowsEveryCommand reports whether a rule is like "Bash" or "Bash(*)". "Bash(* *)"
+// counts too: it only leaves out commands without a space.
+func allowsEveryCommand(rule string) bool {
+	tool, pattern, _ := strings.Cut(rule, "(")
+	return slices.Contains([]string{"Bash", "Monitor", "PowerShell"}, tool) && strings.Trim(pattern, ":*) ") == ""
 }
 
 // parseClaudeOutput reads the JSON that `claude -p` printed. The error is the
@@ -108,7 +150,8 @@ func parseClaudeOutput(out []byte, run *ClaudeRun) (answer string, err error) {
 		NumTurns          int      `json:"num_turns"`
 		TotalCostUSD      float64  `json:"total_cost_usd"`
 		PermissionDenials []struct {
-			ToolName string `json:"tool_name"`
+			ToolName  string `json:"tool_name"`
+			Unchecked string `json:"auto_mode_unchecked"` // why auto mode could not check it
 		} `json:"permission_denials"`
 	}
 	if err := json.Unmarshal(out, &v); err != nil {
@@ -118,7 +161,9 @@ func parseClaudeOutput(out []byte, run *ClaudeRun) (answer string, err error) {
 		run.SessionID = v.SessionID
 	}
 	run.NumTurns, run.CostUSD = v.NumTurns, v.TotalCostUSD
+	unchecked := false
 	for _, d := range v.PermissionDenials {
+		unchecked = unchecked || d.Unchecked != ""
 		if !slices.Contains(run.DeniedTools, d.ToolName) {
 			run.DeniedTools = append(run.DeniedTools, d.ToolName)
 		}
@@ -132,6 +177,9 @@ func parseClaudeOutput(out []byte, run *ClaudeRun) (answer string, err error) {
 		msg := v.Result
 		if msg == "" {
 			msg = strings.Join(append([]string{v.Subtype}, v.Errors...), ": ")
+		}
+		if unchecked { // the result is then an ordinary answer, not the reason
+			return "", fmt.Errorf("auto mode could not check some actions, so they were denied (stderr may say why); claude answered: %s", msg)
 		}
 		return "", fmt.Errorf("claude: %s", msg)
 	}
@@ -157,7 +205,8 @@ func resultMessage(out []byte) []byte {
 	return out
 }
 
-// splitTools splits a comma-separated list, leaving commas inside parentheses.
+// splitTools splits a list at commas and spaces, as Claude Code does, but not inside
+// parentheses.
 func splitTools(s string) []string {
 	var out []string
 	depth, start := 0, 0
@@ -172,7 +221,7 @@ func splitTools(s string) []string {
 			depth++
 		case r == ')':
 			depth--
-		case r == ',' && depth == 0:
+		case (r == ',' || r == ' ') && depth == 0:
 			add(i)
 			start = i + 1
 		}

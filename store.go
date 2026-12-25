@@ -152,6 +152,9 @@ func (s *Store) loadJob(name string) (*Job, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no job named %q (see `launchjob list`)", name)
 	}
+	if j.Claude != nil && j.Claude.PermissionMode == "" {
+		j.Claude.PermissionMode = modeDontAsk // saved before there was a choice
+	}
 	return &j, err
 }
 

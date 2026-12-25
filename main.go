@@ -45,6 +45,10 @@ Options for --claude:
   --unrestricted         use your and the project's Claude Code settings files:
                          allow rules, hooks, env and MCP servers (default:
                          ignore them); only for a --cwd you trust
+  --permission-mode MODE what happens to actions that no rule allows:
+                         dontAsk denies them (default); auto lets Claude Code's
+                         automated check decide, and needs --allow-tools or
+                         --unrestricted
   --max-turns N          default 50
   --max-budget-usd N     stop at this estimated cost
   --model NAME
