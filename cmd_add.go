@@ -93,8 +93,10 @@ func (a *App) parseOptions(command string, args []string) (string, *addOptions, 
 		o.claude.AllowTools = splitTools(s)
 		return nil
 	})
-	fs.Func("deny-tools", "", func(s string) (err error) {
-		o.claude.DenyTools, err = parseDenyTools(s)
+	fs.Func("deny-tools", "", func(s string) error {
+		rules, err := parseDenyTools(s)
+		// Add up repeated flags: dropping a rule would silently allow the action.
+		o.claude.DenyTools = append(o.claude.DenyTools, rules...)
 		return err
 	})
 	fs.BoolVar(&o.claude.Unrestricted, "unrestricted", false, "")

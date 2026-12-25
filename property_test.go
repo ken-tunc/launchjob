@@ -432,7 +432,10 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 			MaxTurns: rapid.IntRange(1, 1000).Draw(t, "turns"), MaxBudgetUSD: float64(rapid.IntRange(0, 500).Draw(t, "cents")) / 100,
 			Model: rapid.SampledFrom([]string{"", "opus"}).Draw(t, "model"), Unrestricted: rapid.Bool().Draw(t, "unrestricted"),
 			PermissionMode: rapid.SampledFrom([]string{modeDontAsk, modeAuto}).Draw(t, "mode"), NoMCP: rapid.Bool().Draw(t, "no MCP")}
-		denied := rapid.SliceOf(rule).Draw(t, "denied")
+		denied := rapid.SliceOf(rule.Filter(func(r string) bool {
+			// Claude Code would split the first, and ignore patterns such as "(a, b)" for MCP tools.
+			return !strings.Contains(r, "(f(x), y)") && (!isMCP(r) || !strings.Contains(r, "(") || strings.HasSuffix(r, "(*)"))
+		})).Draw(t, "denied")
 		var err error
 		if c.DenyTools, err = parseDenyTools(strings.Join(denied, separator)); err != nil {
 			t.Fatal(err)
@@ -467,7 +470,7 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 				gotDenied = append(gotDenied, arg)
 			}
 		}
-		if !slices.Equal(gotDenied, denied) {
+		if !slices.Equal(gotDenied, denied) || slices.Contains(args, "--disallowedTools") != (len(denied) > 0) {
 			t.Fatalf("denied %q, want %q", gotDenied, denied)
 		}
 		if mode, _ := flag(args, "--permission-mode"); mode != c.PermissionMode {

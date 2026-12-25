@@ -53,6 +53,13 @@ func TestParseAddReadsEnv(t *testing.T) {
 	})
 }
 
+func TestRepeatedDenyToolsAddUp(t *testing.T) {
+	_, o, err := (&App{}).parseAdd([]string{"j", "--deny-tools", "Edit", "--deny-tools", "Bash(git push *)"})
+	if err != nil || !slices.Equal(o.claude.DenyTools, []string{"Edit", "Bash(git push *)"}) {
+		t.Errorf("got %+v, %v", o, err)
+	}
+}
+
 func TestParseAddRejects(t *testing.T) {
 	for line, want := range map[string]string{
 		"":                             "takes 1 job name",

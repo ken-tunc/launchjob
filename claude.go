@@ -263,22 +263,35 @@ func parseDenyTools(s string) ([]string, error) {
 }
 
 // isRule reports whether s is a tool name, or one followed by a pattern in
-// parentheses that close at the very end.
+// parentheses that close at the very end. It refuses a flag, which a forgotten
+// value turns into the list.
 func isRule(s string) bool {
 	tool, pattern, hasPattern := strings.Cut(s, "(")
-	if tool == "" || strings.ContainsFunc(tool, unicode.IsSpace) || strings.Contains(tool, ")") {
+	if tool == "" || tool[0] == '-' || strings.ContainsFunc(tool, unicode.IsSpace) || strings.Contains(tool, ")") {
 		return false
 	}
 	if !hasPattern {
 		return true
 	}
-	depth := 1
+	if isMCP(tool) && strings.Trim(pattern, "*)") != "" && strings.Index(pattern, ":") < 1 {
+		// MCP tools have no main argument to match, only named ones.
+		return false
+	}
+	depth, open := 1, true
 	for i, r := range pattern {
 		switch r {
 		case '(':
 			depth++
+			open = true
 		case ')':
 			depth--
+			open = false
+		case ',', ' ':
+			// Claude Code does not count parentheses: after the first closing one,
+			// it splits the rule here into parts that match nothing.
+			if !open {
+				return false
+			}
 		}
 		if depth == 0 {
 			return i == len(pattern)-1
