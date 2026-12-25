@@ -423,7 +423,7 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 	}
 	rapid.Check(t, func(t *rapid.T) {
 		rules := rapid.SliceOf(rule).Draw(t, "rules")
-		separator := rapid.SampledFrom([]string{",", ", ", " ,, "}).Draw(t, "separator")
+		separator := rapid.SampledFrom([]string{",", ", ", " ,, ", " "}).Draw(t, "separator")
 		c := ClaudeOptions{AllowTools: splitTools(strings.Join(rules, separator)), Prompt: rapid.String().Draw(t, "prompt"),
 			MaxTurns: rapid.IntRange(1, 1000).Draw(t, "turns"), MaxBudgetUSD: float64(rapid.IntRange(0, 500).Draw(t, "cents")) / 100,
 			Model: rapid.SampledFrom([]string{"", "opus"}).Draw(t, "model"), Unrestricted: rapid.Bool().Draw(t, "unrestricted"),

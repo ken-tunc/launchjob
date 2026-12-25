@@ -86,12 +86,24 @@ func TestAutoAlwaysNeedsAWiderPermission(t *testing.T) {
 
 func TestAllowsEveryCommand(t *testing.T) {
 	for rule, want := range map[string]bool{
-		"Bash": true, "Bash()": true, "Bash(*)": true, "Bash(:*)": true, "Monitor": true, "PowerShell(*)": true,
+		"Bash": true, "Bash()": true, "Bash(*)": true, "Bash(:*)": true, "Bash(* *)": true, "Bash( *)": true, "Monitor": true, "PowerShell(*)": true,
 		"Bash(git *)": false, "Bash(* --version)": false, "Read": false, "Read(*)": false, "BashOutput": false, "mcp__x__Bash": false,
 	} {
 		if got := allowsEveryCommand(rule); got != want {
 			t.Errorf("%s: got %t", rule, got)
 		}
+	}
+}
+
+// Claude Code also splits at spaces, so a rule must not hide behind another one.
+func TestSpacesSeparateTools(t *testing.T) {
+	c := ClaudeOptions{AllowTools: splitTools("Bash Read  Bash(git log *), Edit"), PermissionMode: modeAuto}
+	if want := []string{"Bash", "Read", "Bash(git log *)", "Edit"}; !slices.Equal(c.AllowTools, want) {
+		t.Errorf("split into %q", c.AllowTools)
+	}
+	args := c.permissionArgs()
+	if got := args[slices.Index(args, "--allowedTools")+1:]; !slices.Equal(got, []string{"Read", "Bash(git log *)", "Edit"}) {
+		t.Errorf("--allowedTools %q", got)
 	}
 }
 

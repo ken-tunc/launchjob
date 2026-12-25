@@ -129,10 +129,11 @@ func (c *ClaudeOptions) allowArgs(rules []string) []string {
 	return append([]string{"--allowedTools"}, rules...)
 }
 
-// allowsEveryCommand reports whether a rule is like "Bash" or "Bash(*)".
+// allowsEveryCommand reports whether a rule is like "Bash" or "Bash(*)". "Bash(* *)"
+// counts too: it only leaves out commands without a space.
 func allowsEveryCommand(rule string) bool {
 	tool, pattern, _ := strings.Cut(rule, "(")
-	return slices.Contains([]string{"Bash", "Monitor", "PowerShell"}, tool) && strings.Trim(pattern, ":*)") == ""
+	return slices.Contains([]string{"Bash", "Monitor", "PowerShell"}, tool) && strings.Trim(pattern, ":*) ") == ""
 }
 
 // parseClaudeOutput reads the JSON that `claude -p` printed. The error is the
@@ -204,7 +205,8 @@ func resultMessage(out []byte) []byte {
 	return out
 }
 
-// splitTools splits a comma-separated list, leaving commas inside parentheses.
+// splitTools splits a list at commas and spaces, as Claude Code does, but not inside
+// parentheses.
 func splitTools(s string) []string {
 	var out []string
 	depth, start := 0, 0
@@ -219,7 +221,7 @@ func splitTools(s string) []string {
 			depth++
 		case r == ')':
 			depth--
-		case r == ',' && depth == 0:
+		case (r == ',' || r == ' ') && depth == 0:
 			add(i)
 			start = i + 1
 		}
