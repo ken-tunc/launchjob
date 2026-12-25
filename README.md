@@ -12,10 +12,14 @@ launchjob result morning-review   # the agent's final answer
 ## Install
 
 ```sh
-go install github.com/ken-tunc/launchjob@latest
+brew install ken-tunc/tap/launchjob
 ```
 
-Make sure `$(go env GOPATH)/bin` is on your PATH. The plists point at this binary, so `add` your jobs again if you move it.
+`brew upgrade launchjob` updates it, and the jobs you have added keep working.
+
+You can also use `go install github.com/ken-tunc/launchjob@latest`. Make sure `$(go env GOPATH)/bin` is on your PATH.
+
+The plists point at the binary that added the job. After switching from one way of installing to the other, `pause` and `resume` each active job with the new binary before you delete the old one. This stops a run in progress. If a job's own command is `launchjob`, such as one that resumes another job, it has saved the full path of the old binary too: change it with `launchjob update <name> -- /path/to/new/launchjob resume <other>`.
 
 `launchjob skill` prints a guide for agents that matches the installed version. To make it a Claude Code Skill, save it, and save it again after each update:
 
@@ -77,7 +81,7 @@ Give exactly one schedule (`update` also works without one):
 - **Run `launchjob run` once after adding a job.** It uses the same launchd environment as the scheduled runs.
 - **`Not logged in`:** Claude Code started by launchd sometimes cannot read its credentials from the keychain. One way around this is to create a token with `claude setup-token` and pass it with `--env CLAUDE_CODE_OAUTH_TOKEN=...`.
 - **No notifications:** they are sent through `osascript`, so allow Script Editor under Notifications in System Settings.
-- **A run that hangs or times out with no output, or `Operation not permitted`:** background processes cannot read files in Documents, Desktop or Downloads until macOS allows it. This also applies when `~/.claude` or `~/.config/git` is a symlink to dotfiles in one of those folders. If a permission dialog appears during `launchjob run`, allow it. Waiting for the answer counts toward `--timeout`. If none appears, you can add `launchjob` to Full Disk Access under Privacy & Security in System Settings, though that covers the whole Mac. Rebuilding launchjob may require granting access again.
+- **A run that hangs or times out with no output, or `Operation not permitted`:** background processes cannot read files in Documents, Desktop or Downloads until macOS allows it. This also applies when `~/.claude` or `~/.config/git` is a symlink to dotfiles in one of those folders. If a permission dialog appears during `launchjob run`, allow it. Waiting for the answer counts toward `--timeout`. If none appears, you can add `launchjob` to Full Disk Access under Privacy & Security in System Settings, though that covers the whole Mac. Upgrading or rebuilding launchjob may require granting access again, so `launchjob run` such a job after an upgrade.
 
 ## Development
 
@@ -108,6 +112,16 @@ rapid is only used by tests. The launchjob binary has no dependencies outside th
 ### GitHub Actions
 
 GitHub Actions are locked in `.github/workflows/actions.lock`. After changing a `uses:` line, run `gh actions-lock` ([gh-actions-lock](https://github.com/github/gh-actions-lock)) and commit the result; CI checks it.
+
+### Releases
+
+Every merge to `main` refreshes the notes of the draft release **launchjob (unreleased)**. To cut a release, run the release workflow on `main` with the part of the version to raise:
+
+```sh
+gh workflow run release.yml -f bump=patch   # or minor, major
+```
+
+It builds the binaries and publishes `v<version>`. [ken-tunc/homebrew-tap](https://github.com/ken-tunc/homebrew-tap) looks for a new release every day, and updates the formula once the new version installs and runs a job on macOS. Run its workflow by hand to update at once.
 
 ### Specification in Lean
 
