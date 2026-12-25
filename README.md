@@ -78,6 +78,11 @@ Give exactly one schedule (`update` also works without one):
   - Use it only with a working directory you trust. Claude Code shows no trust dialog in unattended runs, so hooks, environment variables and MCP servers from the project's own `.claude/settings.json` and `.mcp.json` can run even if you never trusted that folder. The project's allow rules, by contrast, only count once you have trusted the folder.
   - Environment variables in the settings files win over `--env` when both set the same name.
   - If `CLAUDE_CONFIG_DIR` is set when you `add` the job, it is saved too, so that the job reads the same settings.
+- **Taking permissions back:** `--deny-tools "Bash(git commit *),Bash(git push *)"` denies these actions even if `--allow-tools`, a settings file or auto mode would allow them. This is most useful with `--unrestricted`, where allow rules meant for interactive use also apply to the unattended run.
+  - Patterns match the text of a command, so they prevent accidents but are not a sandbox. `Bash(git commit *)` also stops `cd app && git commit`, but not `git -C app commit` or a script that commits.
+  - Tool names are case-sensitive, and Claude Code does not report a name it does not know. Check with `launchjob run` that a rule works if you rely on it.
+  - `update` replaces the whole list, and `update <name> --deny-tools ""` removes it.
+- **MCP servers:** `--no-mcp` leaves out the MCP servers that `--unrestricted` would start. Without `--unrestricted`, they are left out anyway unless `--allow-tools` names an `mcp__` tool, and that cannot be combined with `--no-mcp`.
 - **Limits:** 50 turns by default. Change this with `--max-turns` and `--max-budget-usd`. Costs are Claude Code's own estimates.
 - **Follow-up:** the session ID is saved, so `claude --resume <ID>` continues the conversation.
 - **Runaway protection:** a scheduled agent cannot add, change or run jobs through `launchjob`. This prevents accidents; it is not a security boundary.

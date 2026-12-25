@@ -53,14 +53,23 @@ func TestParseAddReadsEnv(t *testing.T) {
 	})
 }
 
+func TestRepeatedDenyToolsAddUp(t *testing.T) {
+	_, o, err := (&App{}).parseAdd([]string{"j", "--deny-tools", "Edit", "--deny-tools", "Bash(git push *)"})
+	if err != nil || !slices.Equal(o.claude.DenyTools, []string{"Edit", "Bash(git push *)"}) {
+		t.Errorf("got %+v, %v", o, err)
+	}
+}
+
 func TestParseAddRejects(t *testing.T) {
 	for line, want := range map[string]string{
-		"":                 "takes 1 job name",
-		"-- true":          "takes 1 job name",
-		"Bad":              "invalid job name",
-		"j --env novalue":  "want KEY=VALUE",
-		"j --env =x":       "want KEY=VALUE",
-		"j --timeout soon": "timeout",
+		"":                             "takes 1 job name",
+		"-- true":                      "takes 1 job name",
+		"Bad":                          "invalid job name",
+		"j --env novalue":              "want KEY=VALUE",
+		"j --env =x":                   "want KEY=VALUE",
+		"j --timeout soon":             "timeout",
+		"j --deny-tools ,":             "names no tools",
+		"j --deny-tools Read,Bash(git": "is not a rule",
 	} {
 		if _, _, err := (&App{}).parseAdd(strings.Fields(line)); err == nil || !strings.Contains(err.Error(), want) || !errors.As(err, new(usageError)) {
 			t.Errorf("%q: got %v, want %q", line, err, want)
@@ -84,6 +93,11 @@ func TestJobExplainsWhatIsWrong(t *testing.T) {
 		{"--every 1h -- no-such-command", `cannot run "no-such-command"`, false},
 		{"--every 1h --allow-tools Read -- true", "--allow-tools only applies to --claude", true},
 		{"--every 1h --unrestricted -- true", "--unrestricted only applies to --claude", true},
+		{"--every 1h --deny-tools Bash -- true", "--deny-tools only applies to --claude", true},
+		{"--every 1h --no-mcp -- true", "--no-mcp only applies to --claude", true},
+		{"--every 1h --claude hi --deny-tools=", "--deny-tools is empty", true},
+		{"--every 1h --claude hi --deny-tools Bash(caf\xe9)", "not valid UTF-8", true},
+		{"--every 1h --claude hi --no-mcp --allow-tools Read,mcp__github__get_issue", "give only one of them", true},
 		{"--every 1h --permission-mode dontAsk -- true", "--permission-mode only applies to --claude", true},
 		{"--every 1h --claude hi --permission-mode auto", "name the tools with --allow-tools", true},
 		{"--every 1h --claude hi --allow-tools Read --permission-mode bypassPermissions", "must be dontAsk or auto", true},

@@ -93,7 +93,14 @@ func (a *App) parseOptions(command string, args []string) (string, *addOptions, 
 		o.claude.AllowTools = splitTools(s)
 		return nil
 	})
+	fs.Func("deny-tools", "", func(s string) error {
+		rules, err := parseDenyTools(s)
+		// Add up repeated flags: dropping a rule would silently allow the action.
+		o.claude.DenyTools = append(o.claude.DenyTools, rules...)
+		return err
+	})
 	fs.BoolVar(&o.claude.Unrestricted, "unrestricted", false, "")
+	fs.BoolVar(&o.claude.NoMCP, "no-mcp", false, "")
 	fs.StringVar(&o.claude.PermissionMode, "permission-mode", modeDontAsk, "")
 	fs.IntVar(&o.claude.MaxTurns, "max-turns", defaultMaxTurns, "")
 	fs.Float64Var(&o.claude.MaxBudgetUSD, "max-budget-usd", 0, "")
@@ -165,7 +172,7 @@ func (o *addOptions) directory() (string, error) {
 func checkText(job *Job) error {
 	text := append([]string{job.Cwd}, job.Command...)
 	if c := job.Claude; c != nil {
-		text = append(append(text, c.Path, c.Prompt, c.Model), c.AllowTools...)
+		text = append(append(text, c.Path, c.Prompt, c.Model), slices.Concat(c.AllowTools, c.DenyTools)...)
 	}
 	for _, s := range text {
 		if !utf8.ValidString(s) {
@@ -198,7 +205,10 @@ func (o *addOptions) claudeJob(cwd string) (*ClaudeOptions, error) {
 	if err := o.checkClaudeOptions(); err != nil {
 		return nil, err
 	}
-	if err := c.checkMode(); err != nil {
+	if o.set["deny-tools"] && len(c.DenyTools) == 0 {
+		return nil, usagef("--deny-tools is empty") // only update has rules to remove
+	}
+	if err := c.check(); err != nil {
 		return nil, err
 	}
 	var err error
@@ -231,7 +241,7 @@ func (o *addOptions) checkClaudeOptions() error {
 }
 
 func (o *addOptions) refuseClaudeOptions() error {
-	for _, f := range []string{"allow-tools", "unrestricted", "permission-mode", "max-turns", "max-budget-usd", "model"} {
+	for _, f := range []string{"allow-tools", "deny-tools", "unrestricted", "no-mcp", "permission-mode", "max-turns", "max-budget-usd", "model"} {
 		if o.set[f] {
 			return usagef("--%s only applies to --claude jobs", f)
 		}

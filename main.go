@@ -42,9 +42,14 @@ Options:
 Options for --claude:
   --allow-tools LIST     comma-separated tools or rules, such as
                          "Read,Edit,Bash(git commit *)" (default: read-only)
+  --deny-tools LIST      tools or rules to deny, whatever allows them, such as
+                         "Bash(git push *)"; matches the text of a command, so
+                         it prevents accidents but is not a sandbox ("" in
+                         update removes the rules)
   --unrestricted         use your and the project's Claude Code settings files:
                          allow rules, hooks, env and MCP servers (default:
                          ignore them); only for a --cwd you trust
+  --no-mcp               start no MCP servers, not even with --unrestricted
   --permission-mode MODE what happens to actions that no rule allows:
                          dontAsk denies them (default); auto lets Claude Code's
                          automated check decide, and needs --allow-tools or

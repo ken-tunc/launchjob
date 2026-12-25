@@ -113,6 +113,12 @@ func (a *App) show(job *Job) error {
 		}
 		row("claude", "%s", c.Prompt)
 		row("tools", "%s", tools)
+		if len(c.DenyTools) > 0 {
+			row("denied", "%s", strings.Join(c.DenyTools, ", "))
+		}
+		if c.NoMCP {
+			row("mcp", "off")
+		}
 		row("mode", "%s", c.PermissionMode)
 		limit := fmt.Sprintf("%d turns", c.MaxTurns)
 		if c.MaxBudgetUSD > 0 {

@@ -147,13 +147,19 @@ func (o *addOptions) applyToClaude(job *Job) error {
 	if o.set["allow-tools"] {
 		c.AllowTools = o.claude.AllowTools
 	}
+	if o.set["deny-tools"] {
+		c.DenyTools = o.claude.DenyTools // an empty list removes the rules
+	}
 	if o.set["unrestricted"] {
 		c.Unrestricted = o.claude.Unrestricted
+	}
+	if o.set["no-mcp"] {
+		c.NoMCP = o.claude.NoMCP
 	}
 	if o.set["permission-mode"] {
 		c.PermissionMode = o.claude.PermissionMode
 	}
-	if err := c.checkMode(); err != nil {
+	if err := c.check(); err != nil {
 		return err
 	}
 	if o.set["max-turns"] {

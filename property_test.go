@@ -374,11 +374,12 @@ func TestAddReadsFlagsInAnyOrder(t *testing.T) {
 		turns := rapid.IntRange(1, 1000).Draw(t, "turns")
 		budget := float64(rapid.IntRange(1, 10_000).Draw(t, "cents")) / 100
 		unrestricted := rapid.Bool().Draw(t, "unrestricted")
+		noMCP := rapid.Bool().Draw(t, "no MCP")
 		mode := rapid.SampledFrom([]string{modeDontAsk, modeAuto}).Draw(t, "mode")
 		value, prompt := rapid.String().Draw(t, "env"), "-p"+printable.Draw(t, "prompt")
 		want := Job{Name: "j", State: stateActive, Schedule: Schedule{EverySeconds: every}, Cwd: cwd,
 			TimeoutSeconds: timeout, Notify: notifyFailure,
-			Claude: &ClaudeOptions{Prompt: prompt, AllowTools: []string{"Read"}, Unrestricted: unrestricted, PermissionMode: mode, MaxTurns: turns, MaxBudgetUSD: budget, Model: "opus"}}
+			Claude: &ClaudeOptions{Prompt: prompt, AllowTools: []string{"Read"}, DenyTools: []string{"Edit", "Bash(a, b)"}, Unrestricted: unrestricted, NoMCP: noMCP, PermissionMode: mode, MaxTurns: turns, MaxBudgetUSD: budget, Model: "opus"}}
 		words := rapid.Permutation([][]string{
 			{"j"},
 			{"--every", fmt.Sprintf("%ds", every)},
@@ -388,7 +389,9 @@ func TestAddReadsFlagsInAnyOrder(t *testing.T) {
 			{"--notify", notifyFailure},
 			{"--claude", prompt},
 			{"--allow-tools", "Read"},
+			{"--deny-tools", "Edit,Bash(a, b)"},
 			{fmt.Sprintf("--unrestricted=%v", unrestricted)},
+			{fmt.Sprintf("--no-mcp=%v", noMCP)},
 			{"--permission-mode", mode},
 			{"--max-turns", strconv.Itoa(turns)},
 			{"--max-budget-usd", fmt.Sprint(budget)},
@@ -407,7 +410,8 @@ func TestAddReadsFlagsInAnyOrder(t *testing.T) {
 }
 
 // An agent gets the tools it was allowed and nothing else, whatever the prompt.
-// An unrestricted one also gets what the settings files allow.
+// An unrestricted one also gets what the settings files allow. Deny rules always
+// reach Claude Code unchanged.
 func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 	names := []string{"Read", "Edit", "Bash", "WebFetch", "mcp__github__get_issue"}
 	rule := rapid.Custom(func(t *rapid.T) string {
@@ -427,7 +431,23 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 		c := ClaudeOptions{AllowTools: splitTools(strings.Join(rules, separator)), Prompt: rapid.String().Draw(t, "prompt"),
 			MaxTurns: rapid.IntRange(1, 1000).Draw(t, "turns"), MaxBudgetUSD: float64(rapid.IntRange(0, 500).Draw(t, "cents")) / 100,
 			Model: rapid.SampledFrom([]string{"", "opus"}).Draw(t, "model"), Unrestricted: rapid.Bool().Draw(t, "unrestricted"),
-			PermissionMode: rapid.SampledFrom([]string{modeDontAsk, modeAuto}).Draw(t, "mode")}
+			PermissionMode: rapid.SampledFrom([]string{modeDontAsk, modeAuto}).Draw(t, "mode"), NoMCP: rapid.Bool().Draw(t, "no MCP")}
+		denied := rapid.SliceOf(rule.Filter(func(r string) bool {
+			// Claude Code would split the first, and ignore patterns such as "(a, b)" for MCP tools.
+			return !strings.Contains(r, "(f(x), y)") && (!isMCP(r) || !strings.Contains(r, "(") || strings.HasSuffix(r, "(*)"))
+		})).Draw(t, "denied")
+		var err error
+		if c.DenyTools, err = parseDenyTools(strings.Join(denied, separator)); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.check(); err != nil {
+			// Options that contradict each other never reach Claude Code.
+			mcp := slices.ContainsFunc(rules, func(r string) bool { return strings.HasPrefix(r, "mcp__") })
+			if !(c.NoMCP && mcp) && !(c.PermissionMode == modeAuto && !c.Unrestricted && len(rules) == 0) {
+				t.Fatalf("%+v: %v", c, err)
+			}
+			return
+		}
 		if !slices.Equal(c.AllowTools, rules) {
 			t.Fatalf("split into %q", c.AllowTools)
 		}
@@ -440,6 +460,18 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 		var allowed []string
 		if i := slices.Index(args, "--allowedTools"); i >= 0 {
 			allowed = args[i+1:]
+		}
+		var gotDenied []string
+		if i := slices.Index(args, "--disallowedTools"); i >= 0 {
+			for _, arg := range args[i+1:] {
+				if strings.HasPrefix(arg, "--") {
+					break
+				}
+				gotDenied = append(gotDenied, arg)
+			}
+		}
+		if !slices.Equal(gotDenied, denied) || slices.Contains(args, "--disallowedTools") != (len(denied) > 0) {
+			t.Fatalf("denied %q, want %q", gotDenied, denied)
 		}
 		if mode, _ := flag(args, "--permission-mode"); mode != c.PermissionMode {
 			t.Fatalf("--permission-mode %q", mode)
@@ -481,7 +513,7 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 		}
 		strictMCP := slices.Contains(args, "--strict-mcp-config")
 		if c.Unrestricted {
-			if !slices.Equal(allowed, wantRules) || limitsTools || strictMCP {
+			if !slices.Equal(allowed, wantRules) || limitsTools || strictMCP != c.NoMCP {
 				t.Fatalf("the settings files are overridden: %q", args)
 			}
 		} else if !slices.Equal(allowed, wantAllowed) || !maps.Equal(gotTools, wantTools) {

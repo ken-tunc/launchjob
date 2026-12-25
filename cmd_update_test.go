@@ -25,6 +25,7 @@ func TestUpdateIsAddWithTheOtherOptionsKept(t *testing.T) {
 	}
 	claudeOptions := map[string][]string{
 		"--claude": {"look", "check"}, "--allow-tools": {"Read", "Edit,Bash(git log *)"}, "--unrestricted": nil,
+		"--deny-tools": {"Bash(git push *)", "Edit,Bash(git commit *)"}, "--no-mcp": nil,
 		"--max-turns": {"1", "9"}, "--max-budget-usd": {"0.5", "2"}, "--model": {"opus", "haiku"},
 	}
 	rapid.Check(t, func(t *rapid.T) {
@@ -60,7 +61,7 @@ func TestUpdateIsAddWithTheOtherOptionsKept(t *testing.T) {
 			draw("--permission-mode", modes, false)
 			auto := slices.Contains(before, modeAuto) || slices.Contains(changes, modeAuto)
 			draw("--allow-tools", claudeOptions["--allow-tools"], auto)
-			for _, flag := range []string{"--unrestricted", "--max-turns", "--max-budget-usd", "--model"} {
+			for _, flag := range []string{"--deny-tools", "--unrestricted", "--no-mcp", "--max-turns", "--max-budget-usd", "--model"} {
 				draw(flag, claudeOptions[flag], false)
 			}
 		} else {
@@ -241,6 +242,7 @@ func TestUpdateFailures(t *testing.T) {
 	h.must("add", "command", "--every", "1h", "--", "true")
 	h.must("add", "agent", "--every", "1h", "--claude", "look")
 	h.must("add", "auto", "--every", "1h", "--claude", "look", "--unrestricted", "--permission-mode", "auto")
+	h.must("add", "nomcp", "--every", "1h", "--claude", "look", "--no-mcp")
 	for _, c := range []struct{ line, want string }{
 		{"command", "nothing to change"},
 		{"command --json", "nothing to change"},
@@ -260,6 +262,8 @@ func TestUpdateFailures(t *testing.T) {
 		{"agent --max-turns 0", "must be positive"},
 		{"agent --max-budget-usd 0", "must be positive"},
 		{"agent --allow-tools ,", "--allow-tools is empty"},
+		{"agent --deny-tools Bash(git", "is not a rule"},
+		{"nomcp --allow-tools mcp__x__y", "give only one of them"},
 		{"agent --permission-mode plan", "must be dontAsk or auto"},
 		{"agent --permission-mode auto", "name the tools with --allow-tools"},
 		{"auto --unrestricted=false", "name the tools with --allow-tools"},

@@ -112,6 +112,16 @@ func TestStatusText(t *testing.T) {
 	h.must("update", "agent", "--permission-mode", "auto")
 	h.contains(h.must("status", "agent"), "mode:     auto\n")
 	h.contains(h.must("status", "agent", "--json"), `"permission_mode": "auto"`)
+	if out := h.must("status", "agent"); strings.Contains(out, "denied:") || strings.Contains(out, "mcp:") {
+		t.Errorf("options shown that were not given:\n%s", out)
+	}
+	h.must("update", "agent", "--deny-tools", "Edit,Bash(git push *)", "--no-mcp")
+	h.contains(h.must("status", "agent"), "denied:   Edit, Bash(git push *)\n", "mcp:      off\n")
+	h.contains(h.must("status", "agent", "--json"), `"deny_tools": [`, `"Bash(git push *)"`, `"no_mcp": true`)
+	h.must("update", "agent", "--deny-tools", "", "--no-mcp=false")
+	if out := h.must("status", "agent", "--json"); strings.Contains(out, "deny_tools") || strings.Contains(out, "no_mcp") {
+		t.Errorf("the options were not removed:\n%s", out)
+	}
 }
 
 func TestJobMissingFromLaunchd(t *testing.T) {
