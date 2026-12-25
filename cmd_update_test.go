@@ -56,7 +56,11 @@ func TestUpdateIsAddWithTheOtherOptionsKept(t *testing.T) {
 		}
 		if claude {
 			draw("--claude", claudeOptions["--claude"], true)
-			for _, flag := range []string{"--allow-tools", "--unrestricted", "--max-turns", "--max-budget-usd", "--model"} {
+			modes := rapid.Permutation([]string{modeAuto, modeDontAsk}).Draw(t, "modes")
+			draw("--permission-mode", modes, false)
+			auto := slices.Contains(before, modeAuto) || slices.Contains(changes, modeAuto)
+			draw("--allow-tools", claudeOptions["--allow-tools"], auto)
+			for _, flag := range []string{"--unrestricted", "--max-turns", "--max-budget-usd", "--model"} {
 				draw(flag, claudeOptions[flag], false)
 			}
 		} else {
@@ -236,6 +240,7 @@ func TestUpdateFailures(t *testing.T) {
 	fakeClaude(t, "true")
 	h.must("add", "command", "--every", "1h", "--", "true")
 	h.must("add", "agent", "--every", "1h", "--claude", "look")
+	h.must("add", "auto", "--every", "1h", "--claude", "look", "--unrestricted", "--permission-mode", "auto")
 	for _, c := range []struct{ line, want string }{
 		{"command", "nothing to change"},
 		{"command --json", "nothing to change"},
@@ -255,6 +260,9 @@ func TestUpdateFailures(t *testing.T) {
 		{"agent --max-turns 0", "must be positive"},
 		{"agent --max-budget-usd 0", "must be positive"},
 		{"agent --allow-tools ,", "--allow-tools is empty"},
+		{"agent --permission-mode plan", "must be dontAsk or auto"},
+		{"agent --permission-mode auto", "name the tools with --allow-tools"},
+		{"auto --unrestricted=false", "name the tools with --allow-tools"},
 	} {
 		name := strings.Fields(c.line)[0]
 		before, err := os.ReadFile(h.app.store.jobFile(name))

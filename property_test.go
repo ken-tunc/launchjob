@@ -374,10 +374,11 @@ func TestAddReadsFlagsInAnyOrder(t *testing.T) {
 		turns := rapid.IntRange(1, 1000).Draw(t, "turns")
 		budget := float64(rapid.IntRange(1, 10_000).Draw(t, "cents")) / 100
 		unrestricted := rapid.Bool().Draw(t, "unrestricted")
+		mode := rapid.SampledFrom([]string{modeDontAsk, modeAuto}).Draw(t, "mode")
 		value, prompt := rapid.String().Draw(t, "env"), "-p"+printable.Draw(t, "prompt")
 		want := Job{Name: "j", State: stateActive, Schedule: Schedule{EverySeconds: every}, Cwd: cwd,
 			TimeoutSeconds: timeout, Notify: notifyFailure,
-			Claude: &ClaudeOptions{Prompt: prompt, AllowTools: []string{"Read"}, Unrestricted: unrestricted, MaxTurns: turns, MaxBudgetUSD: budget, Model: "opus"}}
+			Claude: &ClaudeOptions{Prompt: prompt, AllowTools: []string{"Read"}, Unrestricted: unrestricted, PermissionMode: mode, MaxTurns: turns, MaxBudgetUSD: budget, Model: "opus"}}
 		words := rapid.Permutation([][]string{
 			{"j"},
 			{"--every", fmt.Sprintf("%ds", every)},
@@ -388,6 +389,7 @@ func TestAddReadsFlagsInAnyOrder(t *testing.T) {
 			{"--claude", prompt},
 			{"--allow-tools", "Read"},
 			{fmt.Sprintf("--unrestricted=%v", unrestricted)},
+			{"--permission-mode", mode},
 			{"--max-turns", strconv.Itoa(turns)},
 			{"--max-budget-usd", fmt.Sprint(budget)},
 			{"--model=opus"},
@@ -410,7 +412,7 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 	names := []string{"Read", "Edit", "Bash", "WebFetch", "mcp__github__get_issue"}
 	rule := rapid.Custom(func(t *rapid.T) string {
 		tool := rapid.SampledFrom(names).Draw(t, "tool")
-		return tool + rapid.SampledFrom([]string{"", "(git commit *)", "(a, b)", "(f(x), y)"}).Draw(t, "rule")
+		return tool + rapid.SampledFrom([]string{"", "(git commit *)", "(a, b)", "(f(x), y)", "(*)", "(:*)"}).Draw(t, "rule")
 	})
 	flag := func(args []string, name string) (string, bool) {
 		i := slices.Index(args, name)
@@ -424,7 +426,8 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 		separator := rapid.SampledFrom([]string{",", ", ", " ,, "}).Draw(t, "separator")
 		c := ClaudeOptions{AllowTools: splitTools(strings.Join(rules, separator)), Prompt: rapid.String().Draw(t, "prompt"),
 			MaxTurns: rapid.IntRange(1, 1000).Draw(t, "turns"), MaxBudgetUSD: float64(rapid.IntRange(0, 500).Draw(t, "cents")) / 100,
-			Model: rapid.SampledFrom([]string{"", "opus"}).Draw(t, "model"), Unrestricted: rapid.Bool().Draw(t, "unrestricted")}
+			Model: rapid.SampledFrom([]string{"", "opus"}).Draw(t, "model"), Unrestricted: rapid.Bool().Draw(t, "unrestricted"),
+			PermissionMode: rapid.SampledFrom([]string{modeDontAsk, modeAuto}).Draw(t, "mode")}
 		if !slices.Equal(c.AllowTools, rules) {
 			t.Fatalf("split into %q", c.AllowTools)
 		}
@@ -438,7 +441,7 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 		if i := slices.Index(args, "--allowedTools"); i >= 0 {
 			allowed = args[i+1:]
 		}
-		if mode, _ := flag(args, "--permission-mode"); mode != "dontAsk" {
+		if mode, _ := flag(args, "--permission-mode"); mode != c.PermissionMode {
 			t.Fatalf("--permission-mode %q", mode)
 		}
 		if prompts, _ := flag(args, "--permission-prompts"); prompts != "none" {
@@ -448,7 +451,17 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 			t.Fatalf("unrestricted: %v, but got %q", c.Unrestricted, args)
 		}
 
-		wantAllowed, wantTools, mcp := rules, map[string]bool{}, false
+		// Auto mode checks every command, so none may be approved as a whole.
+		wantRules := rules
+		if c.PermissionMode == modeAuto {
+			wantRules = nil
+			for _, r := range rules {
+				if r != "Bash" && r != "Bash(*)" && r != "Bash(:*)" {
+					wantRules = append(wantRules, r)
+				}
+			}
+		}
+		wantAllowed, wantTools, mcp := wantRules, map[string]bool{}, false
 		if len(rules) == 0 {
 			wantAllowed, wantTools = []string{"Read", "Glob", "Grep"}, map[string]bool{"Read": true, "Glob": true, "Grep": true, "Bash": true}
 		}
@@ -468,7 +481,7 @@ func TestClaudeArgsGrantOnlyWhatWasAllowed(t *testing.T) {
 		}
 		strictMCP := slices.Contains(args, "--strict-mcp-config")
 		if c.Unrestricted {
-			if !slices.Equal(allowed, rules) || limitsTools || strictMCP {
+			if !slices.Equal(allowed, wantRules) || limitsTools || strictMCP {
 				t.Fatalf("the settings files are overridden: %q", args)
 			}
 		} else if !slices.Equal(allowed, wantAllowed) || !maps.Equal(gotTools, wantTools) {
